@@ -970,6 +970,21 @@ _bot_send_reply() {
         "$BOT_API_URL/sendMessage" 2>/dev/null
 }
 
+# Who may command the bot (the --bot loop below). $1 = the ALLOWED_USER_IDS value of telegram_bot.env, which may be empty.
+# No id is built in. A list in telegram_bot.env wins; with none, the private Chat ID saved for Telegram alerts (TG_CHAT_ID in
+# notify.env) is used when it is a plain Telegram user id (digits only: a group or channel id starts with "-" or "@" and is not
+# one); with neither, nobody may command the bot. Prints the comma separated list with the spaces removed, or nothing.
+# notify.env is read in a subshell so that nothing in it changes this shell.
+_bot_allowed_ids() {
+    local ids chat
+    ids=$(printf '%s' "$1" | tr -d ' ')
+    if [ -z "$ids" ] && [ -f "$NOTIFY_ENV" ]; then
+        chat=$( TG_CHAT_ID=""; . "$NOTIFY_ENV" 2>/dev/null; printf '%s' "$TG_CHAT_ID" | tr -d ' ' )
+        case "$chat" in ''|*[!0-9]*) ;; *) ids=$chat ;; esac
+    fi
+    printf '%s' "$ids"
+}
+
 run_bot() {
     local BOT_OFFSET=0
     # R4 (spec 7.8 item 3, A-38): record which code this bot process loaded. lmehspt.sh compares this file with the checksum of the same three files at
@@ -993,7 +1008,7 @@ run_bot() {
     # exists it is the source of truth; edit that file, not this script.
     # REMEMBER: Revoke and regenerate your token in @BotFather!
     local BOT_TOKEN_SEED="YOUR_BOT_TOKEN_HERE"
-    local ALLOWED_USER_IDS="6664530859"
+    local ALLOWED_USER_IDS=""
 
     if [ ! -f "$BOT_ENV" ]; then
         mkdir -p "$(dirname "$BOT_ENV")" 2>/dev/null
@@ -1006,6 +1021,11 @@ run_bot() {
 # Telegram alerts in notify.env (one bot for alerts + commands). Set it
 # here only if the interactive bot should use a different token.
 BOT_TOKEN=""
+
+# Telegram user ids (comma separated) that may command the bot. No id is
+# built in. Leave empty to allow only the private Chat ID saved for Telegram
+# alerts (Hotspot > Income) when it is a plain user id; with neither set,
+# nobody can command the bot and every sender gets "Unauthorized".
 ALLOWED_USER_IDS="$ALLOWED_USER_IDS"
 
 # Start the router bot automatically on every boot. Kept in sync with the
@@ -1035,7 +1055,10 @@ EOF
     [ -f "$BOT_ENV" ] && . "$BOT_ENV" 2>/dev/null
     local TOKEN="$BOT_TOKEN_SEED"
     [ -n "$BOT_TOKEN" ] && TOKEN="$BOT_TOKEN"
-    [ -n "$ALLOWED_USER_IDS" ] || ALLOWED_USER_IDS="6664530859"
+    ALLOWED_USER_IDS=$(_bot_allowed_ids "$ALLOWED_USER_IDS")
+    if [ -z "$ALLOWED_USER_IDS" ]; then
+        echo "Router Bot: no Telegram id may command it. Set ALLOWED_USER_IDS in $BOT_ENV, or save a private Chat ID for alerts. Every sender is refused until then."
+    fi
 
     # Merge with the existing notification bot: only falls back to it when
     # this bot's own token was never set (still the placeholder), so an
@@ -1090,8 +1113,9 @@ EOF
 
                 # --- SECURITY CHECK ---
                 # We wrap both the list and the user's ID in commas to ensure exact matches
+                # An update without a sender id (a channel post, say) must not match an empty list (",,"), so the id defaults to "-".
                 case ",$ALLOWED_USER_IDS," in
-                    *",${USER_ID},"*)
+                    *",${USER_ID:--},"*)
                         RESPONSE=""
                         RESPONSE_MODE=""
                         POST_ACTION=""

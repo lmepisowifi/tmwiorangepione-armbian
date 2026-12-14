@@ -98,6 +98,25 @@ mib_field() {
         | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
+# set_pmf PREFIX.IDX ENCRYPT - store the protected-management-frames values the
+# way the vendor's own WiFi form code does (fmwlan.c): WPA3-only (16) PMF 2
+# and SHA256 1, WPA2/WPA3 (20) 1 and 1, anything else 0 and 0. sha256 sits in
+# the same WLAN_11W block of the vendor struct as dotIEEE80211W, but it is
+# only written where this firmware answers for the key (same test as
+# cw_coex_ok uses for 11NCOEXIST). The vendor driver setup applies fixed
+# values for the two WPA3 modes whatever is stored; this keeps the stored
+# values the same as the vendor pages, wlanadvanced.cgi and Quick Setup show.
+set_pmf() {
+    case "$2" in
+        16) _pmf=2; _sha=1 ;;
+        20) _pmf=1; _sha=1 ;;
+        *)  _pmf=0; _sha=0 ;;
+    esac
+    mib set "$1.dotIEEE80211W" "$_pmf"
+    [ -n "$(mib_field "$1.sha256")" ] && mib set "$1.sha256" "$_sha"
+    return 0
+}
+
 # ── Channel width: page/API value <-> MIB ─────────────────────────────────────
 # The page and the API use 0=20 MHz, 1=40 MHz, 2=80 MHz, 3=Auto. The vendor
 # stack has no width 3: its own form handler (fmwlan.c) stores the 2.4 GHz
@@ -1006,6 +1025,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             S_U2C=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.wpa2UnicastCipher");  [ -z "$S_U2C" ] && S_U2C=2
             S_PSK=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.wpaPSK")
             S_PMF=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.dotIEEE80211W");      [ -z "$S_PMF" ] && S_PMF=0
+            S_SHA=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.sha256")
 
             # Coin-slot NodeMCU: enabling overwrites the 5 GHz interface's
             # name + security. If the NodeMCU rides on it, hand over the new
@@ -1044,6 +1064,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaPSK"            "$S_PSK"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wscPsk"            "$S_PSK"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.dotIEEE80211W"     "$S_PMF"
+                [ -n "$S_SHA" ] && [ -n "$(mib_field "WLAN_MBSSIB_TBL.${M_I5}.sha256")" ] && \
+                    mib set "WLAN_MBSSIB_TBL.${M_I5}.sha256" "$S_SHA"
             fi
             mib commit
             dbg "save_merge: mirrored 2.4 idx $M_I24 -> 5 idx $M_I5 (ssid=$S_SSID enc=$S_ENC)"
@@ -1752,6 +1774,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         SV_U2C=$(mib_field "${TBL_PFX}.${IDX}.wpa2UnicastCipher")
         SV_PSK=$(mib_field "${TBL_PFX}.${IDX}.wpaPSK")
         SV_PMF=$(mib_field "${TBL_PFX}.${IDX}.dotIEEE80211W")
+        SV_SHA=$(mib_field "${TBL_PFX}.${IDX}.sha256")
         SV_WEP=$(mib_field "${TBL_PFX}.${IDX}.wep");           [ -z "$SV_WEP" ] && SV_WEP=1
         SV_WKT=$(mib_field "${TBL_PFX}.${IDX}.wepKeyType");    [ -z "$SV_WKT" ] && SV_WKT=0
         SV_WDK=$(mib_field "${TBL_PFX}.${IDX}.wepDefaultKey"); [ -z "$SV_WDK" ] && SV_WDK=0
@@ -1808,11 +1831,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             mib set "${TBL_PFX}.${IDX}.wpa2UnicastCipher" "$FORM_U2C"
             mib set "${TBL_PFX}.${IDX}.wpaPSK"           "$FORM_PSK"
             mib set "${TBL_PFX}.${IDX}.wscPsk"           "$FORM_PSK"
-            # WPA3 and WPA3-Transition require PMF (dotIEEE80211W=1)
-            case "$FORM_ENC" in
-                16|20) mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 1 ;;
-                *)     mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0 ;;
-            esac
+            # PMF + SHA256 as the vendor stores them: WPA3 2+1, WPA2/WPA3 1+1, else 0+0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         fi
         mib commit
 
@@ -1820,7 +1840,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         #    paired interface on the other band. Capture the partner's
         #    previous values first so the revert timer can restore them.
         FORCE_RESTART=0
-        SVP_ENC=""; SVP_UC=""; SVP_U2C=""; SVP_PSK=""; SVP_PMF=""; SVP_PFX=""; SVP_IDX=""
+        SVP_ENC=""; SVP_UC=""; SVP_U2C=""; SVP_PSK=""; SVP_PMF=""; SVP_SHA=""; SVP_PFX=""; SVP_IDX=""
         SVP_WEP=""; SVP_WKT=""; SVP_WDK=""; SVP_WKEY_FIELD=""; SVP_WKEY_VAL=""
         resolve_partner "$BAND" "$IDX"
         if [ -n "$PART_PFX" ]; then
@@ -1829,6 +1849,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             SVP_U2C=$(mib_field "${PART_PFX}.${PART_IDX}.wpa2UnicastCipher")
             SVP_PSK=$(mib_field "${PART_PFX}.${PART_IDX}.wpaPSK")
             SVP_PMF=$(mib_field "${PART_PFX}.${PART_IDX}.dotIEEE80211W")
+            SVP_SHA=$(mib_field "${PART_PFX}.${PART_IDX}.sha256")
             SVP_WEP=$(mib_field "${PART_PFX}.${PART_IDX}.wep");           [ -z "$SVP_WEP" ] && SVP_WEP=1
             SVP_WKT=$(mib_field "${PART_PFX}.${PART_IDX}.wepKeyType");    [ -z "$SVP_WKT" ] && SVP_WKT=0
             SVP_WDK=$(mib_field "${PART_PFX}.${PART_IDX}.wepDefaultKey"); [ -z "$SVP_WDK" ] && SVP_WDK=0
@@ -1857,10 +1878,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${PART_PFX}.${PART_IDX}.wpa2UnicastCipher" "$FORM_U2C"
                 mib set "${PART_PFX}.${PART_IDX}.wpaPSK"            "$FORM_PSK"
                 mib set "${PART_PFX}.${PART_IDX}.wscPsk"            "$FORM_PSK"
-                case "$FORM_ENC" in
-                    16|20) mib set "${PART_PFX}.${PART_IDX}.dotIEEE80211W" 1 ;;
-                    *)     mib set "${PART_PFX}.${PART_IDX}.dotIEEE80211W" 0 ;;
-                esac
+                set_pmf "${PART_PFX}.${PART_IDX}" "$FORM_ENC"
             fi
             mib commit
             [ "$PART_DIS" = "0" ] && FORCE_RESTART=1
@@ -1885,6 +1903,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         printf '%s' "$SV_U2C" > "${SP}_u2c"
         printf '%s' "$SV_PSK" > "${SP}_psk"
         printf '%s' "$SV_PMF" > "${SP}_pmf"
+        printf '%s' "$SV_SHA" > "${SP}_sha"
         printf '%s' "$SV_WEP" > "${SP}_wep"
         printf '%s' "$SV_WKT" > "${SP}_wkt"
         printf '%s' "$SV_WDK" > "${SP}_wdk"
@@ -1898,6 +1917,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf '%s' "$SVP_U2C" > "${SP}_p_u2c"
             printf '%s' "$SVP_PSK" > "${SP}_p_psk"
             printf '%s' "$SVP_PMF" > "${SP}_p_pmf"
+            printf '%s' "$SVP_SHA" > "${SP}_p_sha"
             printf '%s' "$SVP_PFX" > "${SP}_p_pfx"
             printf '%s' "$SVP_IDX" > "${SP}_p_idx"
             printf '%s' "$SVP_WEP" > "${SP}_p_wep"
@@ -1935,6 +1955,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${TBL_PFX}.${IDX}.wpaPSK"           "$(cat ${SP}_psk)"
                 mib set "${TBL_PFX}.${IDX}.wscPsk"           "$(cat ${SP}_psk)"
                 mib set "${TBL_PFX}.${IDX}.dotIEEE80211W"    "$(cat ${SP}_pmf)"
+                _RB_SHA=$(cat "${SP}_sha" 2>/dev/null)
+                [ -n "$_RB_SHA" ] && mib set "${TBL_PFX}.${IDX}.sha256" "$_RB_SHA"
                 mib set "${TBL_PFX}.${IDX}.wep"              "$(cat ${SP}_wep)"
                 mib set "${TBL_PFX}.${IDX}.wepKeyType"       "$(cat ${SP}_wkt)"
                 mib set "${TBL_PFX}.${IDX}.wepDefaultKey"    "$(cat ${SP}_wdk)"
@@ -1955,6 +1977,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                     mib set "${_pp}.${_pi}.wpaPSK"           "$(cat ${SP}_p_psk)"
                     mib set "${_pp}.${_pi}.wscPsk"           "$(cat ${SP}_p_psk)"
                     mib set "${_pp}.${_pi}.dotIEEE80211W"    "$(cat ${SP}_p_pmf)"
+                    _RB_P_SHA=$(cat "${SP}_p_sha" 2>/dev/null)
+                    [ -n "$_RB_P_SHA" ] && mib set "${_pp}.${_pi}.sha256" "$_RB_P_SHA"
                     mib set "${_pp}.${_pi}.wep"              "$(cat ${SP}_p_wep)"
                     mib set "${_pp}.${_pi}.wepKeyType"       "$(cat ${SP}_p_wkt)"
                     mib set "${_pp}.${_pi}.wepDefaultKey"    "$(cat ${SP}_p_wdk)"
@@ -2127,7 +2151,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
             mib set "${TBL_PFX}.${IDX}.wpaPSK" ""
             mib set "${TBL_PFX}.${IDX}.wscPsk" ""
-            mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         elif [ "$FORM_ENC" != "0" ]; then
             mib set "${TBL_PFX}.${IDX}.wpaAuth"           2
             mib set "${TBL_PFX}.${IDX}.enable1X"          0
@@ -2135,14 +2159,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             mib set "${TBL_PFX}.${IDX}.wpa2UnicastCipher" "$FORM_U2C"
             mib set "${TBL_PFX}.${IDX}.wpaPSK"            "$FORM_PSK"
             mib set "${TBL_PFX}.${IDX}.wscPsk"            "$FORM_PSK"
-            case "$FORM_ENC" in
-                16|20) mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 1 ;;
-                *)     mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0 ;;
-            esac
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         else
             mib set "${TBL_PFX}.${IDX}.wpaPSK" ""
             mib set "${TBL_PFX}.${IDX}.wscPsk" ""
-            mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         fi
         mib commit
 

@@ -247,6 +247,7 @@ setInterval(function () {
         { label: 'Terminal', href: '/terminal.html' },
         { label: 'System', children: [
             { label: 'Settings',         href: '/system.html'        },
+            { label: 'Assistant',        href: '/assistant.html'     },
             { label: 'Timezone',         href: '/timezone.html'      },
             { label: 'Accounts',         href: '/accounts.html'      },
             { label: 'GPON Settings',    href: '/gpon.html'          },
@@ -329,7 +330,7 @@ setInterval(function () {
     // Capture before any async so it stays valid inside .then() callbacks
     var _script = document.currentScript;
 
-    function buildNavHtml(filteredNAV, hotspotRunning) {
+    function buildNavHtml(filteredNAV, hotspotRunning, aiOn) {
         return [
             '<nav class="navbar navbar-expand-lg bg-body-tertiary">',
             '  <div class="container-fluid">',
@@ -348,6 +349,7 @@ setInterval(function () {
             '      </ul>',
             '      <div class="nav-actions">',
             '        <span id="lme-theme-slot"></span>',
+            '        <button type="button" class="btn btn-outline-light" id="lme-ai-btn"' + (aiOn ? '' : ' style="display:none"') + '>Assistant</button>',
             '        <button type="button" class="btn btn-outline-light" id="lme-quicksetup-btn">Quick Setup</button>',
             '        <button class="btn btn-outline-danger" onclick="logout()">Logout</button>',
             '      </div>',
@@ -363,7 +365,8 @@ setInterval(function () {
         ].join('\n');
     }
 
-    function renderNav(showGpon, showEpon, hotspotRunning, installedMap) {
+    function renderNav(showGpon, showEpon, hotspotRunning, installedMap, aiOn) {
+        aiOn = (aiOn !== false);      // unknown (no answer yet or an error) counts as on, like the Hotspot default
         function modOk(m){ return !m || (installedMap && installedMap[m]); }
         var filteredNAV = NAV
             // Hide whole groups (e.g. Hotspot) whose module isn't installed.
@@ -378,9 +381,11 @@ setInterval(function () {
                 });
                 return { label: item.label, href: item.href, module: item.module, children: fc };
             });
-        _script.insertAdjacentHTML('beforebegin', buildNavHtml(filteredNAV, hotspotRunning));
+        _script.insertAdjacentHTML('beforebegin', buildNavHtml(filteredNAV, hotspotRunning, aiOn));
         var qsBtn = document.getElementById('lme-quicksetup-btn');
         if (qsBtn) qsBtn.addEventListener('click', openQuickSetup);
+        var aiBtn = document.getElementById('lme-ai-btn');
+        if (aiBtn) aiBtn.addEventListener('click', openAI);
 
         // Light/dark toggle (js/theme.js is loaded from each page's <head>)
         var themeSlot = document.getElementById('lme-theme-slot');
@@ -396,6 +401,25 @@ setInterval(function () {
         s.src = '/js/quicksetup.js';
         s.onload = function () { if (window.lmeQuickSetup) window.lmeQuickSetup.open(); };
         s.onerror = function () { lmeAlert('Could not load Quick Setup.'); };
+        document.head.appendChild(s);
+    }
+
+    // The Assistant page (and js/ai.js) call this when the Assistant is switched on or off, so the
+    // button follows without a reload. System > Assistant (the page with the switch) is always listed.
+    window.lmeNavAI = function (on) {
+        var b = document.getElementById('lme-ai-btn');
+        if (b) b.style.display = on ? '' : 'none';
+    };
+
+    // Assistant chat — js/ai.js is only fetched the first time the button is
+    // pressed (same approach as Quick Setup), so other page loads stay as light as before.
+    function openAI() {
+        if (window.lmeAI) { window.lmeAI.open(); return; }
+        if (typeof bootstrap === 'undefined') { lmeAlert('The assistant needs the page to finish loading first. Try again in a moment.'); return; }
+        var s = document.createElement('script');
+        s.src = '/js/ai.js';
+        s.onload = function () { if (window.lmeAI) window.lmeAI.open(); };
+        s.onerror = function () { lmeAlert('Could not load the assistant.'); };
         document.head.appendChild(s);
     }
 
@@ -424,9 +448,10 @@ setInterval(function () {
     Promise.all([
         navFetchJson('/cgi-bin/lme.cgi?action=system_status', {}),
         navFetchJson('/cgi-bin/hotspot.cgi?action=config_get', {}),
-        navFetchJson('/cgi-bin/modules.cgi?action=list&local=1', null)
+        navFetchJson('/cgi-bin/modules.cgi?action=list&local=1', null),
+        navFetchJson('/cgi-bin/ai.cgi?action=state', null)      // is the Assistant switched on? (no answer = on)
     ]).then(function(results) {
-        var sys = results[0]; var hsp = results[1]; var mod = results[2];
+        var sys = results[0]; var hsp = results[1]; var mod = results[2]; var ai = results[3];
         var isGpon = (String(sys.pon_mode) === '1');
         var isEpon = (String(sys.pon_mode) === '2');
         var hotspotRunning = (hsp.hotspot_running === true);
@@ -437,7 +462,7 @@ setInterval(function () {
             installedMap = {};
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
         }
-        renderNav(isGpon, isEpon, hotspotRunning, installedMap);
+        renderNav(isGpon, isEpon, hotspotRunning, installedMap, !(ai && ai.enabled === false));
     }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false }); });
 }());
 

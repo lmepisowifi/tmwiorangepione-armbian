@@ -1271,7 +1271,7 @@
 
       <div class="coin-display">
         <div class="coin-amount-row">
-          <span class="coin-sym">&#8369;</span>
+          <span class="coin-sym lme-cur">&#8369;</span>
           <span class="coin-val" id="coin-amount">0</span>
         </div>
         <div class="coin-preview" id="coin-preview">insert coins to begin</div>
@@ -1355,6 +1355,8 @@ document.addEventListener('DOMContentLoaded', function() {
 // This line used to be unguarded and was the actual cause of views staying
 // display:none forever: an uncaught exception here aborts the rest of this
 // script block before show()/the config fetch ever run.
+// Currency symbol (www2 > Hotspot > Portal > Branding): the peso sign until portal_config.sh says otherwise.
+var LME_CUR = '₱';
 var _audioMuted = false;
 try {
   _audioMuted = localStorage.getItem('audioMuted') === '1';
@@ -2799,7 +2801,7 @@ function rateTable(name, rows) {
   var body = document.createElement('tbody');
   rows.forEach(function(r) {
     var tr = document.createElement('tr');
-    tr.appendChild(rateCell('td', 'rp', '₱' + r.peso));
+    tr.appendChild(rateCell('td', 'rp', LME_CUR + r.peso));
     tr.appendChild(rateCell('td', 'rt', r.val));
     if (withValidity) tr.appendChild(rateCell('td', r.valid === '' ? 'rv none' : 'rv', r.valid === '' ? 'No expiry' : r.valid));
     body.appendChild(tr);
@@ -3024,7 +3026,7 @@ function renderChoose(amount, pm, pb) {
       sub.textContent = k[2];
       btn.disabled = false;
     } else {
-      sub.textContent = 'Minimum ₱' + smallestPeso(k[3]);
+      sub.textContent = 'Minimum ' + LME_CUR + smallestPeso(k[3]);
       btn.disabled = true;
     }
   });
@@ -3076,7 +3078,7 @@ function onCoinChoose(d) {
   if (!(pm > 0) && !(pb > 0)) {
     // Nothing to choose: today's below-minimum branch (4.4.3 item 4).
     document.getElementById('coin-amount').textContent = amount;
-    toastr.error('Not enough coins yet. Your ₱' + amount + ' is saved under Available Coins.');
+    toastr.error('Not enough coins yet. Your ' + LME_CUR + amount + ' is saved under Available Coins.');
     setTimeout(function() { closeCoinModalUI(); checkStatus(); }, 2000);
     return;
   }
@@ -3095,7 +3097,7 @@ function openChooseFromBank(silent) {
     var pm = greedyTotal(c.rates, amt, false);
     var pb = greedyTotal(c.data_rates, amt, true);
     if (!(pm > 0) && !(pb > 0)) {
-      if (!silent) toastr.error('Not enough coins yet. Your ₱' + amt + ' is saved under Available Coins.');
+      if (!silent) toastr.error('Not enough coins yet. Your ' + LME_CUR + amt + ' is saved under Available Coins.');
       return;
     }
     openChooseView(amt, pm, pb);
@@ -3178,7 +3180,7 @@ function onConvertReply(to, d) {
   var np = greedyTotal(c.rates, banked, false);
   var nd = greedyTotal(c.data_rates, banked, true);
   var keepOpen = !online && (np > 0 || nd > 0);
-  if (!keepOpen && banked > 0) msg += ' ₱' + banked + ' left in Available Coins.';
+  if (!keepOpen && banked > 0) msg += ' ' + LME_CUR + banked + ' left in Available Coins.';
   if (warn) toastr.warning(msg); else toastr.success(msg);
   if (keepOpen) {
     renderChoose(banked, np, nd);
@@ -3810,6 +3812,13 @@ checkCoinEnabled();
     if(c.footer !== undefined){
       var ft = document.getElementById('portal-footer-text');
       if(ft) ft.textContent = c.footer;
+    }
+
+    // Currency symbol: the peso sign unless the admin changed it
+    if(c.currency){
+      LME_CUR = c.currency;
+      var cs = document.querySelectorAll('.lme-cur');
+      for(var ci = 0; ci < cs.length; ci++) cs[ci].textContent = c.currency;
     }
     
     // 2. Update logos

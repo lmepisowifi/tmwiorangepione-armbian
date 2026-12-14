@@ -854,6 +854,27 @@ urldecode() {
 QS="$QUERY_STRING"
 
 # ================================================================
+# Hotspot currency symbol. One UTF-8 line in hotspot_data/portal_currency, kept
+# out of portal.env on purpose (portal_set and the logo upload rewrite that file
+# from scratch). Missing or empty = the peso sign. portal_config.sh (the portal)
+# and notify_templates.sh (the *currency* token) read the same file.
+# ================================================================
+cur_get() {
+    _cg=""
+    [ -f "$HDATA/portal_currency" ] && _cg=$($BB head -n1 "$HDATA/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
+    [ -n "$_cg" ] || _cg="₱"
+    printf '%s' "$_cg"
+}
+
+# ================================================================
+# GET ?action=currency_get  -> {ok, currency}
+# Small and early in the file on purpose: the admin pages ask for it on load.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=currency_get"; then
+    ok_json "{\"ok\":true,\"currency\":\"$(esc_json "$(cur_get)")\"}"
+fi
+
+# ================================================================
 # GET ?action=config_get
 # Returns all config vars (coin_config.env takes priority over lmehspt.sh)
 # ================================================================
@@ -4478,7 +4499,7 @@ if echo "$QS" | $BB grep -q "action=hotspot_stats"; then
         _dkeys_json=",\"time_sessions\":${_sessions},\"data_sessions\":${_dsess}"
         _sessions=$(( _sessions + _dsess ))
     fi
-    ok_json "{\"running\":${_running},\"sessions\":${_sessions},\"income\":${_income}${_dkeys_json}}"
+    ok_json "{\"running\":${_running},\"sessions\":${_sessions},\"income\":${_income}${_dkeys_json},\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================
@@ -4534,7 +4555,7 @@ if echo "$QS" | $BB grep -q "action=portal_get"; then
             _ins_bg="/audio/insert_bg_music.${_e}"; break
         fi
     done
-    ok_json "{\"ok\":true,\"title\":\"$(esc_json "$PORTAL_TITLE")\",\"brand\":\"$(esc_json "$PORTAL_BRAND")\",\"logo\":\"$(esc_json "$PORTAL_LOGO")\",\"promos\":[${_pj#,}],\"bg_music\":\"$(esc_json "$_bg")\",\"coin_sound\":\"$(esc_json "$_cs")\",\"insert_bg_music\":\"$(esc_json "$_ins_bg")\",\"footer\":\"$(esc_json "$PORTAL_FOOTER")\"}"
+    ok_json "{\"ok\":true,\"title\":\"$(esc_json "$PORTAL_TITLE")\",\"brand\":\"$(esc_json "$PORTAL_BRAND")\",\"logo\":\"$(esc_json "$PORTAL_LOGO")\",\"promos\":[${_pj#,}],\"bg_music\":\"$(esc_json "$_bg")\",\"coin_sound\":\"$(esc_json "$_cs")\",\"insert_bg_music\":\"$(esc_json "$_ins_bg")\",\"footer\":\"$(esc_json "$PORTAL_FOOTER")\",\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================
@@ -4570,13 +4591,35 @@ if echo "$QS" | $BB grep -q "action=portal_set"; then
     [ -n "$_footer_raw" ] && PORTAL_FOOTER="$NEW_FOOTER" || PORTAL_FOOTER=""
     [ "$RESET_LOGO" = "1" ] && { PORTAL_LOGO="/img/favicon.ico"; rm -f /lmepisowifi/hotspot/img/portal_logo.* 2>/dev/null; }
 
+    # Currency symbol: optional, so a page that does not send it never resets it.
+    # Rejected (not silently trimmed) when it holds a space, a control character or one of
+    # " ' \ ` < > & | ; % * + = (it ends up in JSON, HTML text and Telegram templates),
+    # or when it is longer than 12 bytes (4 characters of 3 bytes). Empty = back to the peso sign.
+    SET_CUR=0; NEW_CUR=""
+    if printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^currency='; then
+        SET_CUR=1
+        _cur_raw=$(fget currency)
+        NEW_CUR=$(printf '%s' "$_cur_raw" | $BB tr -d '\001-\040\042\045-\047\052\053\073-\076\134\140\174\177')
+        [ "$NEW_CUR" = "$_cur_raw" ] || err_json "bad_currency"
+        [ "$(printf '%s' "$NEW_CUR" | $BB wc -c | $BB tr -cd '0-9')" -le 12 ] || err_json "currency_too_long"
+    fi
+
     mkdir -p "$HDATA"
     { printf 'PORTAL_TITLE="%s"\n' "$PORTAL_TITLE"
       printf 'PORTAL_BRAND="%s"\n' "$PORTAL_BRAND"
       printf 'PORTAL_LOGO="%s"\n'  "$PORTAL_LOGO"
       printf 'PORTAL_FOOTER="%s"\n' "$PORTAL_FOOTER"; } > "$PCFG.tmp"
     $BB mv "$PCFG.tmp" "$PCFG"
-    ok_json "{\"ok\":true}"
+    if [ "$SET_CUR" = "1" ]; then
+        if [ -n "$NEW_CUR" ]; then
+            { printf '%s\n' "$NEW_CUR" > "$HDATA/portal_currency.tmp" \
+                && $BB mv "$HDATA/portal_currency.tmp" "$HDATA/portal_currency"; } 2>/dev/null \
+                || { rm -f "$HDATA/portal_currency.tmp"; err_json "write_failed"; }
+        else
+            rm -f "$HDATA/portal_currency"
+        fi
+    fi
+    ok_json "{\"ok\":true,\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================

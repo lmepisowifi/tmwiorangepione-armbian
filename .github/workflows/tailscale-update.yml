@@ -16,7 +16,9 @@ name: tailscale-update
 #
 # The build recipe below mirrors the binaries already in the repo (read from
 # their embedded Go build info): linux/mips, GOMIPS=softfloat, the ts_omit_*
-# tags on the daemon, no tags on the CLI, -trimpath, then `upx --best --lzma`.
+# tags on the daemon, no tags on the CLI, -trimpath, -ldflags="-s -w", then
+# `upx --best --lzma`. The -s -w matters: UPX also packs the symbol table and
+# DWARF sections, so an unstripped build ends up ~2.3x bigger when packed.
 on:
   schedule:
     - cron: "23 3 * * *"          # every day, 03:23 UTC
@@ -155,8 +157,8 @@ jobs:
           mkdir -p out
           cd ts-src
           export GOOS=linux GOARCH=mips GOMIPS=softfloat CGO_ENABLED=0
-          go build -trimpath -tags "$TS_TAGS" -o ../out/tailscaled-small ./cmd/tailscaled
-          go build -trimpath                  -o ../out/tailscale-small  ./cmd/tailscale
+          go build -trimpath -ldflags="-s -w" -tags "$TS_TAGS" -o ../out/tailscaled-small ./cmd/tailscaled
+          go build -trimpath -ldflags="-s -w"                  -o ../out/tailscale-small  ./cmd/tailscale
           cd ..
           for f in tailscaled-small tailscale-small; do
             echo "== $f (unpacked: $(stat -c %s out/$f) bytes)"
@@ -211,6 +213,7 @@ jobs:
           commit=$SHA
           go=$GOV
           target=linux/mips GOMIPS=softfloat CGO_ENABLED=0 -trimpath
+          ldflags=-s -w
           daemon_tags=$TS_TAGS
           upx=$UPX_VERSION --best --lzma
           patches=$PATCHES

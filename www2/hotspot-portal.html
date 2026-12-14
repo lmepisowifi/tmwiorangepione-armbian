@@ -200,6 +200,12 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                               style="resize:vertical;font-size:13px;"></textarea>
                     <div class="field-hint">Shown below the login form · max 200 chars · leave blank to hide</div>
                 </div>
+                <div class="col-sm-4">
+                    <label class="form-label">Currency Symbol</label>
+                    <input type="text" class="form-control" id="r-currency" maxlength="4"
+                           placeholder="₱" autocomplete="off" spellcheck="false">
+                    <div class="field-hint">Shown before every amount (portal, admin pages, Telegram) · up to 4 characters · blank = ₱</div>
+                </div>
             </div>
             <hr class="my-3" style="border-color:var(--border-color);">
             <div class="d-flex gap-2">
@@ -619,6 +625,7 @@ function loadConfig() {
             document.getElementById('r-title').value = d.title || '';
             document.getElementById('r-brand').value = d.brand || '';
             document.getElementById('r-footer').value = d.footer !== undefined ? d.footer : '';
+            document.getElementById('r-currency').value = (d.currency && d.currency !== '₱') ? d.currency : '';
 
             var logoPath = d.logo || '/img/favicon.ico';
             document.getElementById('cur-logo-path').textContent = logoPath;
@@ -645,12 +652,19 @@ function saveBranding() {
     var title  = document.getElementById('r-title').value.trim();
     var brand  = document.getElementById('r-brand').value.trim();
     var footer = document.getElementById('r-footer').value;   // allow empty
+    var cur    = document.getElementById('r-currency').value.trim();   // empty = back to ₱
     if (!title) { toastr.warning('Title cannot be empty.'); return; }
     fetch('/cgi-bin/hotspot.cgi?action=portal_set', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'title='+encodeURIComponent(title)+'&brand='+encodeURIComponent(brand)+'&footer='+encodeURIComponent(footer)
+        body:'title='+encodeURIComponent(title)+'&brand='+encodeURIComponent(brand)+'&footer='+encodeURIComponent(footer)+'&currency='+encodeURIComponent(cur)
     }).then(function(r){return r.json();}).then(function(d){
-        if (d.ok) toastr.success('Branding saved.'); else toastr.error('Save failed.');
+        if (d.ok) {
+            toastr.success('Branding saved.');
+            try { sessionStorage.setItem('lme_cur', d.currency || '₱'); } catch (e) {}
+        }
+        else if (d.error === 'bad_currency') toastr.error('The currency symbol cannot contain spaces or any of these: " \' \\ ` < > & | ; % * + =');
+        else if (d.error === 'currency_too_long') toastr.error('The currency symbol is too long (4 characters at most).');
+        else toastr.error('Save failed.');
     }).catch(function(){toastr.error('Network error.');});
 }
 

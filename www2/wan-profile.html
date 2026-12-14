@@ -168,6 +168,7 @@
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-13" value="13"><label class="form-check-label" for="pm-13">wlan1-vap3</label></div>
                         </div>
                         <div class="field-hint mb-2">A port should only be bound to one profile. Saving clears these bits from other profiles, then live-applies.</div>
+                        <div class="field-hint mb-2" id="wan-port-note" style="display:none"></div>
 
                         <div class="sect">Routing</div>
                         <div class="row g-3">
@@ -270,6 +271,7 @@
 'use strict';
 
 var profiles = [];
+var wanPort = -1;               // LAN port (0..3) the vendor WAN has claimed in RJ45 Ethernet mode, or -1
 var cur = null;                 // profile being edited
 var pollTimer = null;
 
@@ -377,6 +379,8 @@ function loadList(quiet) {
             if (!quiet) hideOv();
             if (!d.ok) { toastr.error('Could not read WAN profiles'); return; }
             profiles = d.profiles;
+            wanPort = (typeof d.wan_port === 'number') ? d.wan_port : -1;
+            applyWanPort();
             renderTable();
         })
         .catch(function () { if (!quiet) hideOv(); });
@@ -562,6 +566,23 @@ function portMapMask() {
         if (el.checked) m |= (1 << parseInt(el.value, 10));
     });
     return m;
+}
+
+// The LAN port the vendor WAN has claimed (System > Ethernet WAN Port, RJ45 mode)
+// is the WAN itself, not a client of a profile, so it is not offered. Its box is
+// only hidden: a binding stored on it earlier stays as it is when a profile is saved.
+function applyWanPort() {
+    document.querySelectorAll('.pm').forEach(function (el) {
+        var wrap = el.closest('.form-check');
+        if (wrap) wrap.style.display = (parseInt(el.value, 10) === wanPort) ? 'none' : '';
+    });
+    var note = E('wan-port-note');
+    if (wanPort >= 0) {
+        note.textContent = 'LAN' + (wanPort + 1) + ' is the Ethernet WAN port (set on the System page), so it is not offered here.';
+        note.style.display = '';
+    } else {
+        note.style.display = 'none';
+    }
 }
 
 function setPortMapMask(mask) {

@@ -192,6 +192,24 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
+/* Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The last value is
+   kept for the tab so the page paints right at once; the router's value arrives a moment later. */
+var LME_CUR = '₱';
+try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+function lmeCurPaint() {
+    var n = document.querySelectorAll('.lme-cur');
+    for (var i = 0; i < n.length; i++) n[i].textContent = LME_CUR;
+}
+function lmeCurSet(c) {
+    LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+    try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+    lmeCurPaint();
+}
+lmeCurPaint();
+fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .catch(function () {});
 toastr.options = {positionClass:'toast-bottom-right',timeOut:3000,progressBar:true,closeButton:true};
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
@@ -232,7 +250,7 @@ function dhmFields(cls,v,label,title){
         +'</div>';
 }
 function pesoField(peso){
-    return '<div class="cr-peso-wrap"><span class="cr-peso-sign">₱</span>'
+    return '<div class="cr-peso-wrap"><span class="cr-peso-sign lme-cur">'+LME_CUR+'</span>'
         +'<input type="number" class="cr-peso" placeholder="0" value="'+(peso||'')+'" min="1"></div>';
 }
 function removeBtn(){ return '<button type="button" class="cr-remove" title="Remove rate" onclick="this.closest(\'.coin-rate-entry\').remove();toggleEmptyState();">&times;</button>'; }

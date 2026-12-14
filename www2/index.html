@@ -201,6 +201,17 @@
     </div>
 
     <script>
+    // Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The hotspot stats
+    // reply carries it; the last value is kept for the tab so the labels paint right at once.
+    var LME_CUR = '₱';
+    try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+    function lmeCurSet(c) {
+        LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+        try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+        var n = document.querySelectorAll('.lme-cur');
+        for (var i = 0; i < n.length; i++) if (n[i].textContent !== LME_CUR) n[i].textContent = LME_CUR;
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
     function set(id, html) {
         var el = document.getElementById(id);
@@ -320,9 +331,9 @@
             '<div class="card-body">',
             '<div class="hsp-stat-row mb-3" id="hsp-stat-row">',
             '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-sessions">'+sk('36px')+'</span><span class="hsp-stat-lbl">Active Sessions</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-daily">'+sk('48px')+'</span><span class="hsp-stat-lbl">Today ₱</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-monthly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Month ₱</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-yearly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Year ₱</span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-daily">'+sk('48px')+'</span><span class="hsp-stat-lbl">Today <span class="lme-cur">'+LME_CUR+'</span></span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-monthly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Month <span class="lme-cur">'+LME_CUR+'</span></span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-yearly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Year <span class="lme-cur">'+LME_CUR+'</span></span></div>',
             '</div>',
             '<div class="d-flex gap-2">',
             '  <a href="/hotspot.html" class="btn btn-sm btn-outline-secondary">Settings</a>',
@@ -897,6 +908,7 @@
                 set('hsp-daily',   String(inc.daily||0));
                 set('hsp-monthly', String(inc.monthly||0));
                 set('hsp-yearly',  String(inc.yearly||0));
+                lmeCurSet(d.currency);
             })
             .catch(function(){
                 set('hsp-sessions','—'); set('hsp-daily','—');

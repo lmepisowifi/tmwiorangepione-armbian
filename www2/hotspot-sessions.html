@@ -319,6 +319,24 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
+/* Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The last value is
+   kept for the tab so the page paints right at once; the router's value arrives a moment later. */
+var LME_CUR = '₱';
+try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+function lmeCurPaint() {
+    var n = document.querySelectorAll('.lme-cur');
+    for (var i = 0; i < n.length; i++) n[i].textContent = LME_CUR;
+}
+function lmeCurSet(c) {
+    LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+    try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+    lmeCurPaint();
+}
+lmeCurPaint();
+fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .catch(function () {});
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
@@ -372,7 +390,7 @@ function cardParts(s){
             : '<span class="status-pill active">Active'+((hasD && s.mode!=='none') ? ' · '+(s.mode==='data'?'Data':'Time') : '')+'</span>');
     var info = '<div><span class="sc-lbl">MAC:</span> <span class="sc-v"><code>'+esc(s.mac)+'</code></span></div>';
     if (s.ip && s.ip!=='?') info += '<div class="sc-ip">'+esc(s.ip)+'</div>';
-    if (s.available_coins > 0) info += '<div><span class="sc-lbl">Coins:</span> <span class="sc-v">&#8369;'+esc(s.available_coins)+'</span></div>';
+    if (s.available_coins > 0) info += '<div><span class="sc-lbl">Coins:</span> <span class="sc-v"><span class="lme-cur">'+LME_CUR+'</span>'+esc(s.available_coins)+'</span></div>';
     if (hasTime) info += '<div title="'+esc(fmtTime(s.used)+' used / '+fmtTime(s.total)+' total')+'"><span class="sc-lbl">Remaining Time:</span> <span class="sc-v">'+fmtTime(s.remaining)+'</span></div>';
     if (hasBal)  info += '<div title="'+esc(fmtBytes(s.data_used)+' used / '+fmtBytes(s.data_total)+' total')+'"><span class="sc-lbl">Remaining Data:</span> <span class="sc-v">'+fmtBytes(s.data_remaining)+'</span></div>';
     if (!(s.available_coins > 0) && !hasTime && !hasBal) info += '<div class="sc-lbl sc-empty">Empty</div>';
