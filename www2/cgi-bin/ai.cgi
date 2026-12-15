@@ -208,7 +208,7 @@ config_get)
     case "$THINK" in minimal|low|medium|high|default) ;; *) THINK="medium" ;; esac
     KEY_SET=false; HINT=""
     if [ -n "$KEY" ]; then KEY_SET=true; HINT=${KEY#"${KEY%????}"}; fi
-    HINT=$(printf '%s' "$HINT" | $BB tr -cd 'A-Za-z0-9_-')
+    HINT=$(printf '%s' "$HINT" | $BB tr -cd 'A-Za-z0-9._-')
     INSTR=""
     if [ -f "$AI_INSTR" ]; then
         # Escape with sed, not awk gsub: BusyBox awk eats the backslash in a gsub
@@ -240,7 +240,9 @@ config_set)
     if jhas api_key; then
         NK=$(jget api_key | $BB tr -d '\r\n ')
         if [ -n "$NK" ]; then
-            printf '%s' "$NK" | $BB grep -qE '^[A-Za-z0-9_-]{20,100}$' \
+            # Letters, digits, "_", "-" and "." (the newer AI Studio keys start with "AQ." and an older key
+            # with "AIza"). 20 to 200 characters. Nothing that could break the rc file or the ai.env line.
+            printf '%s' "$NK" | $BB grep -qE '^[A-Za-z0-9._-]{20,200}$' \
                 || err_json "BAD_KEY" "That does not look like a Google AI Studio API key."
             KEY="$NK"
         fi
