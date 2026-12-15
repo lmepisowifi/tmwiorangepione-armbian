@@ -294,6 +294,36 @@ live_radio_json() {
     printf '"curChannel":%s,"curBw":%s' "$_lr_ch" "$_lr_bw"
 }
 
+# ── Connected stations per interface ────────────────────────────────────────
+# Each netdev has its own /proc/<if>/sta_info (the same file the Active Clients
+# page and the MAC-filter kick read); every associated station is one block with
+# a "hwaddr:" line. Counted the way acl_kick_band counts them: a hwaddr line
+# that holds 12 hex digits.
+# sta_count NETDEV → the number of stations, or -1 when its sta_info is missing
+# (the interface does not exist or the driver is not loaded).
+sta_count() {
+    _sc_f="/proc/$1/sta_info"
+    if [ ! -r "$_sc_f" ]; then printf '%s' "-1"; return; fi
+    _sc_n=$(busybox awk '/^[ \t]*hwaddr:/ {
+        v = $0; sub(/^[^:]*:[ \t]*/, "", v); gsub(/[^0-9a-fA-F]/, "", v)
+        if (length(v) == 12) n++
+    } END { print n + 0 }' "$_sc_f" 2>/dev/null)
+    case "$_sc_n" in ''|*[!0-9]*) _sc_n=-1 ;; esac    # awk failed: unknown, never an empty JSON element
+    printf '%s' "$_sc_n"
+}
+
+# live_stas_json WLAN_IF → fragment: "stas":[AP,VAP1,VAP2,VAP3,VAP4]
+# The list is in the order of the ifaces list (idx 0-4); the repeater (idx 5) is
+# the router's own client link, so it has no stations of its own.
+live_stas_json() {
+    _ls_if="$1"
+    _ls_out="$(sta_count "$_ls_if")"
+    for _ls_v in 0 1 2 3; do
+        _ls_out="${_ls_out},$(sta_count "${_ls_if}-vap${_ls_v}")"
+    done
+    printf '"stas":[%s]' "$_ls_out"
+}
+
 # POST field helpers ─────────────────────────────────────────────────────────
 # Both helpers anchor on "&name=" (with a synthetic leading "&" prepended so
 # the very first field matches too) rather than a bare "name=" substring
@@ -957,7 +987,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
 
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        LIVE_J=$(live_radio_json "$WLAN_IF")
+        LIVE_J="$(live_radio_json "$WLAN_IF"),$(live_stas_json "$WLAN_IF")"
         printf '{"band":"%s","channel":%s,"autoChannel":%s,"channels":[%s],"channelwidth":%s,"controlband":%s,"txpower":%s,%s,"ifaces":%s,"pending":%s,"remaining":%d,"bssidLockSupported":%s}' \
             "$BAND" "$CH" "$AC" "$CHLIST" "$CW" "$CB" "$TP" "$LIVE_J" "$IFACES_J" "$PENDING" "$REMAINING" "$LOCKSUP"
         exit 0

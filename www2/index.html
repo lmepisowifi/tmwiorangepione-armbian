@@ -81,6 +81,12 @@
         .wlan-subs .lan-port-tile, .wlan-subs .lan-port-skel { border-radius: 7px; }
         .wlan-subs .lan-port-speed { font-size: 9px; line-height: 12px; min-height: 12px; }
         .wlan-subs .lan-detail { background: var(--lme-tint-2, rgba(255,255,255,.07)); }
+        /* number of connected stations, on the corner of a band tile (only while it is above 0) */
+        .wl-has-badge { position: relative; }
+        .wl-badge { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
+                    font-size: 11px; line-height: 18px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums;
+                    color: var(--bg-surface, #1e1e1e); background: var(--lme-port-up, #a3d714); }
+        .port-unknown .wl-badge { background: var(--lme-warn, #ffb74d); }
         @keyframes port-pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
         .wan-status-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
         .wan-status-badge.wan-up    { background: rgba(76,175,80,.15);  color: var(--lme-ok, #81c784); }
@@ -640,6 +646,10 @@
     // (repeater not connected, authentication problem, no answer) = amber, so state does not rest on colour alone.
     // A band tile is amber when any of its sub-interfaces is amber, Up when one is up, Off when all are off.
     // AP and VAP state is the saved enabled/disabled setting; the repeater also reports its live connection.
+    // Live from the driver: the channel and the bandwidth of the radio, and the number of connected stations
+    // of each AP and VAP (the repeater is the router's own client link, so it has none). A band tile shows the
+    // total as a number on its corner while it is above 0; the opened band repeats channel, bandwidth and total
+    // in its title line, and each interface's detail panel has its own Bandwidth and Clients rows.
     var WL_BANDS = [ { band: '24', name: '2.4 GHz' }, { band: '5', name: '5 GHz' } ];
     // Sub-interfaces of a band in MIB index order: main AP (0), VAP 1-4 (1-4), repeater VXD (5).
     var WL_SUBS  = [ { name: 'AP' }, { name: 'VAP 1' }, { name: 'VAP 2' }, { name: 'VAP 3' }, { name: 'VAP 4' },
@@ -649,7 +659,9 @@
     var _wlSel = -1;                          // opened band index (0 = 2.4 GHz, 1 = 5 GHz), -1 = none
     var _wlSub = -1;                          // selected sub-interface of the opened band (0..5), -1 = none
     var _wlData = Array.apply(null, new Array(2 * WL_N)).map(function(){ return null; });   // index = band * WL_N + sub; null = no answer yet
+    var _wlBand = [null, null];               // per band: {ch: 'Ch 6 (auto)', bw: MHz or 0, sta: stations on the enabled interfaces, -1 = unknown}
     // state objects: {st:'up'|'off'|'nc'|'auth'|'err', ssid, sec, ch, rssi, authText}
+    //   AP / VAP also have bw (MHz, 0 = unknown) and sta (stations, -1 = unknown); the repeater has bw
     //   up = AP/VAP enabled or repeater connected, off = interface disabled, nc = repeater enabled but not
     //   connected, auth = repeater connected but authentication not finished, err = no usable answer
 
@@ -669,6 +681,21 @@
         return s.indexOf('up') >= 0 ? 'up' : 'off';
     }
 
+    function wlanClients(n){ return n + (n === 1 ? ' client' : ' clients'); }
+
+    // The live part of a band: its channel, bandwidth and number of clients, e.g. "Ch 36 (auto) \u00b7 80 MHz \u00b7 3 clients".
+    // Only the parts the router answered with are in it, and it is empty while every interface of the band is off
+    // (the radio is not running then).
+    function wlanBandLive(b){
+        var x = _wlBand[b];
+        if(!x || wlanBandState(b) === 'off') return '';
+        var p = [];
+        if(x.ch)       p.push(x.ch);
+        if(x.bw > 0)   p.push(x.bw + ' MHz');
+        if(x.sta >= 0) p.push(wlanClients(x.sta));
+        return p.join(' \u00b7 ');
+    }
+
     // Spoken/tooltip summary of a band: how many sub-interfaces are up, plus any that need a look.
     function wlanBandLabel(b){
         var up = 0, bad = [];
@@ -678,10 +705,12 @@
             if(d.st === 'up') up++;
             else if(d.st !== 'off') bad.push(m.name + ' ' + wlanDesc(d, m.rep));
         });
-        return WL_BANDS[b].name + ': ' + up + ' of ' + WL_N + ' up' + (bad.length ? ', ' + bad.join(', ') : '');
+        var live = wlanBandLive(b);
+        return WL_BANDS[b].name + ': ' + up + ' of ' + WL_N + ' up' + (bad.length ? ', ' + bad.join(', ') : '')
+             + (live ? ', ' + live.replace(/ \u00b7 /g, ', ') : '');
     }
 
-    // o: {cap, label, data, sel, controls, hint}
+    // o: {cap, label, data, sel, controls, hint, badge (a number above 0 goes on the tile's corner)}
     function wlanTileHtml(st, o){
         var cls = st==='up' ? 'port-up' : st==='off' ? 'port-down' : 'port-unknown';
         var known = st==='up' || st==='off' || st==='nc' || st==='auth';
@@ -697,7 +726,9 @@
         var attr = esc(o.label).replace(/"/g,'&quot;');
         return '<button type="button" class="lan-port '+cls+(o.sel?' sel':'')+'" '+o.data
             + ' aria-expanded="'+(o.sel?'true':'false')+'" aria-controls="'+o.controls+'" aria-label="'+attr+'. '+o.hint+'" title="'+attr+'">'
-            + '<span class="lan-port-tile">'+svg+'</span>'
+            + '<span class="lan-port-tile'+(o.badge > 0 ? ' wl-has-badge' : '')+'">'+svg
+            + (o.badge > 0 ? '<span class="wl-badge" aria-hidden="true">'+(o.badge > 99 ? '99+' : o.badge)+'</span>' : '')
+            + '</span>'
             + '<span class="lan-port-speed'+(st==='off'?' off':'')+'">'+esc(o.cap)+'</span></button>';
     }
 
@@ -722,10 +753,13 @@
             if(m.rep){
                 row('Signal', 'RSSI '+esc(d.rssi)+'/100');
                 if(d.ch > 0) row('Channel', esc(d.ch));
+                if(d.bw > 0) row('Bandwidth', esc(d.bw)+' MHz');
                 if(d.st==='auth') row('Status', '<span style="color:var(--lme-danger, #ef9a9a)">'+esc(d.authText||'Not authenticated')+'</span>');
             } else {
                 row('Security', esc(d.sec));
                 if(d.ch) row('Channel', esc(d.ch.replace(/^Ch /, '')));
+                if(d.bw > 0) row('Bandwidth', esc(d.bw)+' MHz');
+                if(d.sta >= 0) row('Clients', esc(d.sta));
             }
         } else {
             row('Interface', name);
@@ -746,7 +780,8 @@
             renderWlanDetail();
             return;
         }
-        set('wlan-subs-title', esc(WL_BANDS[b].name) + ' interfaces');
+        var live = wlanBandLive(b);
+        set('wlan-subs-title', esc(WL_BANDS[b].name) + ' interfaces' + (live ? ' \u00b7 ' + esc(live) : ''));
         box.setAttribute('aria-label', WL_BANDS[b].name + ' interfaces');
         for(var s=0;s<WL_N;s++){
             var d = _wlData[b*WL_N + s];
@@ -765,6 +800,7 @@
             if(!st) continue;
             wlanSetSlot('wlan-p'+b, wlanTileHtml(st, {
                 cap: WL_BANDS[b].name, label: wlanBandLabel(b),
+                badge: (st !== 'off' && _wlBand[b] && _wlBand[b].sta > 0) ? _wlBand[b].sta : 0,
                 data: 'data-wlb="'+b+'"', sel: b === _wlSel, controls: 'wlan-subs',
                 hint: b === _wlSel ? 'Hide interfaces' : 'Show interfaces'
             }));
@@ -778,10 +814,12 @@
     function _wlanIfaceState(iface, d) {
         if (!iface) return { st: 'err' };
         if (iface.disabled !== 0) return { st: 'off' };
-        return { st: 'up', ssid: iface.ssid || '', sec: _wlanSecLabel(iface), ch: _wlanChanLabel(d) };
+        var n = d && d.stas && d.stas[iface.idx];
+        return { st: 'up', ssid: iface.ssid || '', sec: _wlanSecLabel(iface), ch: _wlanChanLabel(d),
+                 bw: d && d.curBw > 0 ? d.curBw : 0, sta: typeof n === 'number' ? n : -1 };
     }
 
-    function _wlanSetRep(n, vxdIface, band) {
+    function _wlanSetRep(n, vxdIface, band, bw) {
         if (!vxdIface || vxdIface.disabled !== 0) { _wlData[n] = { st: 'off' }; renderWlan(); return; }
         // VXD enabled — fetch its live connection/auth status
         fetch('/cgi-bin/wlanbasic.cgi?band=' + band + '&action=vxd_status', {cache:'no-store'})
@@ -790,7 +828,7 @@
                 if (vs.connected) {
                     var authOk = vs.authFinished === 1 && vs.authStatus === 0;
                     _wlData[n] = { st: authOk ? 'up' : 'auth', ssid: vs.ssid || '', rssi: vs.rssi,
-                                   ch: vs.channel > 0 ? vs.channel : 0, authText: vs.authText || '' };
+                                   ch: vs.channel > 0 ? vs.channel : 0, bw: bw, authText: vs.authText || '' };
                 } else {
                     _wlData[n] = { st: 'nc' };
                 }
@@ -808,8 +846,15 @@
                     var ifaces = d.ifaces || [];
                     function at(idx){ return ifaces.filter(function(i){ return i.idx === idx; })[0]; }
                     for (var k = 0; k < WL_N - 1; k++) _wlData[base + k] = _wlanIfaceState(at(k), d);   // AP + VAP 1-4
+                    // channel and width belong to the radio; the stations are those of the interfaces that are on
+                    var tot = -1;
+                    for (var j = 0; j < WL_N - 1; j++) {
+                        var c = _wlData[base + j];
+                        if (c && c.st === 'up' && c.sta >= 0) tot = (tot < 0 ? 0 : tot) + c.sta;
+                    }
+                    _wlBand[band === '5' ? 1 : 0] = { ch: _wlanChanLabel(d), bw: d.curBw > 0 ? d.curBw : 0, sta: tot };
                     renderWlan();
-                    _wlanSetRep(base + WL_N - 1, at(5), band);                                           // repeater
+                    _wlanSetRep(base + WL_N - 1, at(5), band, d.curBw > 0 ? d.curBw : 0);               // repeater
                 })
                 .catch(function(){ for (var k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' }; renderWlan(); });
         });
