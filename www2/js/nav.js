@@ -247,7 +247,6 @@ setInterval(function () {
         { label: 'Terminal', href: '/terminal.html' },
         { label: 'System', children: [
             { label: 'Settings',         href: '/system.html'        },
-            { label: 'Assistant',        href: '/assistant.html'     },
             { label: 'Timezone',         href: '/timezone.html'      },
             { label: 'Accounts',         href: '/accounts.html'      },
             { label: 'GPON Settings',    href: '/gpon.html'          },
@@ -265,6 +264,7 @@ setInterval(function () {
         { label: 'TMWI', children: [
             { label: 'Dashboard Layout', href: '/dashboard-layout.html' },
             { label: 'Modules',          href: '/modules.html'       },
+            { label: 'Assistant',        href: '/assistant.html'     },
             { label: 'Software Update',  href: '/ota.html'           },
         ]},
     ];
@@ -366,7 +366,7 @@ setInterval(function () {
     }
 
     function renderNav(showGpon, showEpon, hotspotRunning, installedMap, aiOn) {
-        aiOn = (aiOn !== false);      // unknown (no answer yet or an error) counts as on, like the Hotspot default
+        aiOn = (aiOn === true);       // unknown (no answer yet or an error) counts as off: the Assistant is off by default
         function modOk(m){ return !m || (installedMap && installedMap[m]); }
         var filteredNAV = NAV
             // Hide whole groups (e.g. Hotspot) whose module isn't installed.
@@ -405,7 +405,7 @@ setInterval(function () {
     }
 
     // The Assistant page (and js/ai.js) call this when the Assistant is switched on or off, so the
-    // button follows without a reload. System > Assistant (the page with the switch) is always listed.
+    // button follows without a reload. TMWI > Assistant (the page with the switch) is always listed.
     window.lmeNavAI = function (on) {
         var b = document.getElementById('lme-ai-btn');
         if (b) b.style.display = on ? '' : 'none';
@@ -449,7 +449,7 @@ setInterval(function () {
         navFetchJson('/cgi-bin/lme.cgi?action=system_status', {}),
         navFetchJson('/cgi-bin/hotspot.cgi?action=config_get', {}),
         navFetchJson('/cgi-bin/modules.cgi?action=list&local=1', null),
-        navFetchJson('/cgi-bin/ai.cgi?action=state', null)      // is the Assistant switched on? (no answer = on)
+        navFetchJson('/cgi-bin/ai.cgi?action=state', null)      // is the Assistant switched on? (no answer = off)
     ]).then(function(results) {
         var sys = results[0]; var hsp = results[1]; var mod = results[2]; var ai = results[3];
         var isGpon = (String(sys.pon_mode) === '1');
@@ -462,7 +462,7 @@ setInterval(function () {
             installedMap = {};
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
         }
-        renderNav(isGpon, isEpon, hotspotRunning, installedMap, !(ai && ai.enabled === false));
+        renderNav(isGpon, isEpon, hotspotRunning, installedMap, !!(ai && ai.enabled === true));
     }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false }); });
 }());
 

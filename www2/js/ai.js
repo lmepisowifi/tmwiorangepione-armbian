@@ -40,7 +40,7 @@
  *     the connection has a public one).
  *
  * The API key, the model, the thinking level, the custom instructions and the on/off
- * switch are on their own page, /assistant.html (System > Assistant); the Settings button
+ * switch are on their own page, /assistant.html (TMWI > Assistant); the Settings button
  * here just opens it. The model and the thinking effort can also be changed from two
  * drop-downs under the message box (saved at once). The model list comes from Google once
  * per tab (needs the key) and is cached in sessionStorage; the settings page fills and

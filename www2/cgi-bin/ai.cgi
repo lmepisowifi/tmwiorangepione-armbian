@@ -29,7 +29,7 @@
 #                            backslash and plain sed can pick fields out safely:
 #                              api_key (new key; leave out to keep), clear_key ("1" removes it),
 #                              model, thinking (minimal|low|medium|high|default), instructions,
-#                              enabled ("1" on, "0" off; on by default)
+#                              enabled ("1" on, "0" off; off by default)
 #                            Fields that are left out keep their saved value.
 # GET  ?action=models       the Gemini model list (raw Google JSON)
 # POST ?action=chat[&model=<id>]   body: a generateContent request (raw JSON)  -> Google's reply
@@ -127,9 +127,9 @@ qs_get() { printf '%s' "&$QUERY_STRING" | $BB sed -n "s/.*&$1=\\([^&]*\\).*/\\1/
 valid_model() { printf '%s' "$1" | $BB grep -qE '^[A-Za-z0-9._-]{1,80}$'; }
 
 # "0" = switched off. A missing file or line means on, so an existing install keeps working.
-enabled_flag() { [ "$(cfg_get AI_ENABLED)" = "0" ] && echo 0 || echo 1; }
+enabled_flag() { [ "$(cfg_get AI_ENABLED)" = "1" ] && echo 1 || echo 0; }   # off unless ai.env says AI_ENABLED="1"
 refuse_if_off() {
-    [ "$(enabled_flag)" = "1" ] || err_json "DISABLED" "The Assistant is turned off. Turn it on again on the System, Assistant page."
+    [ "$(enabled_flag)" = "1" ] || err_json "DISABLED" "The Assistant is turned off. Switch it on from the TMWI, Assistant page."
 }
 
 ACTION=$(qs_get action | $BB tr -cd 'a-z_')
