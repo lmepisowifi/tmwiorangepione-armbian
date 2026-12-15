@@ -977,9 +977,9 @@ _bot_send_reply() {
 # notify.env is read in a subshell so that nothing in it changes this shell.
 _bot_allowed_ids() {
     local ids chat
-    ids=$(printf '%s' "$1" | tr -d ' ')
+    ids=$(printf '%s' "$1" | tr -d ' \t\r')
     if [ -z "$ids" ] && [ -f "$NOTIFY_ENV" ]; then
-        chat=$( TG_CHAT_ID=""; . "$NOTIFY_ENV" 2>/dev/null; printf '%s' "$TG_CHAT_ID" | tr -d ' ' )
+        chat=$( TG_CHAT_ID=""; . "$NOTIFY_ENV" 2>/dev/null; printf '%s' "$TG_CHAT_ID" | tr -d ' \t\r' )
         case "$chat" in ''|*[!0-9]*) ;; *) ids=$chat ;; esac
     fi
     printf '%s' "$ids"

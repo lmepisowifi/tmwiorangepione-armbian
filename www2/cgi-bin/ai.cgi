@@ -55,7 +55,7 @@ CACERT="/lmepisowifi/www2/sh/cacert.pem"
 API_BASE="https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL="gemini-3.5-flash-lite"
 MAX_BODY=262144          # bytes of request relayed to Google (the page trims its history to fit)
-MAX_INSTR=4000           # bytes of custom instructions
+MAX_INSTR=4000           # characters of custom instructions (counted as characters, like the page's maxlength)
 MAX_PARALLEL=2           # simultaneous relays: each one is a TLS handshake on a small CPU
 RUN_DIR=/tmp/ai_run
 
@@ -173,7 +173,7 @@ relay() {
     # the OTA "insecure TLS" switch says): this request carries the API key.
     _run() {
         : > "$RESP"
-        WGETRC="$RC_FILE" wget -q -O "$RESP" -T 90 -t 1 --https-only --check-certificate $CAOPT \
+        WGETRC="$RC_FILE" wget -q -O "$RESP" -T 90 -t 1 --check-certificate $CAOPT \
             -U lmepisowifi-ai --header='Content-Type: application/json' $COE $POSTOPT "$URL"
     }
     _run; _rc=$?
@@ -225,7 +225,8 @@ config_get)
 
 config_set)
     need_post
-    [ "${CONTENT_LENGTH:-0}" -le 16384 ] 2>/dev/null || err_json "TOO_LARGE" "That request is too large."
+    # 4000 characters can be 12 KB of UTF-8 and every byte travels as %XX: 36 KB. 64 KB leaves room for the other fields.
+    [ "${CONTENT_LENGTH:-0}" -le 65536 ] 2>/dev/null || err_json "TOO_LARGE" "That request is too large."
     BODY=$(cat)
     jhas() { printf '%s' "$BODY" | $BB grep -q "\"$1\":\""; }
     jget() { printf '%s' "$BODY" | $BB sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" | head -1 | urldecode; }
@@ -269,7 +270,9 @@ config_set)
     mkdir -p "$HDATA"
     if jhas instructions; then
         NI=$(jget instructions | $BB tr -d '\000-\010\013\014\016-\037\r')
-        [ "$(printf '%s' "$NI" | $BB wc -c)" -le "$MAX_INSTR" ] \
+        # Characters, not bytes: a UTF-8 character is one lead byte plus 0 to 3 continuation bytes (0x80-0xBF),
+        # so deleting the continuation bytes leaves one byte per character. (wc -m depends on how BusyBox was built.)
+        [ "$(printf '%s' "$NI" | $BB tr -d '\200-\277' | $BB wc -c)" -le "$MAX_INSTR" ] \
             || err_json "TOO_LONG" "Custom instructions are limited to $MAX_INSTR characters."
         printf '%s\n' "$NI" > "$AI_INSTR.tmp" && $BB mv "$AI_INSTR.tmp" "$AI_INSTR" \
             || err_json "WRITE_FAILED" "Could not save the instructions."
