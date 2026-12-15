@@ -2,10 +2,10 @@
 # A module's version only advances when its files changed.
 id=hotspot
 name=Hotspot / Piso-Wifi
-version=1.6.1
-url=https://github.com/lmepisowifi/tmwipgn6401v/releases/download/v1.6.1/lmepisowifi-hotspot-1.6.1.tar.gz
-sha256=c12ed01fdccdc4a9a5df4260dc999f7061e7877ed938ca1704f284c5513d3673
-size=1349349
+version=1.6.2
+url=https://github.com/lmepisowifi/tmwipgn6401v/releases/download/v1.6.2/lmepisowifi-hotspot-1.6.2.tar.gz
+sha256=e560ed316939faf8aec5e6a0fd226038d88091604907c62bb172b40d3dd7f5e5
+size=1352937
 description=Captive portal, coin acceptor (NodeMCU), vouchers, WiFi rates, DHCP settings and QoS.
 
 id=tailscale
