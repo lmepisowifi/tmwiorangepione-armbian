@@ -856,7 +856,11 @@
                     renderWlan();
                     _wlanSetRep(base + WL_N - 1, at(5), band, d.curBw > 0 ? d.curBw : 0);               // repeater
                 })
-                .catch(function(){ for (var k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' }; renderWlan(); });
+                .catch(function(){
+                    for (var k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' };
+                    _wlBand[band === '5' ? 1 : 0] = null;     // no answer: no old channel / width / client numbers on the card
+                    renderWlan();
+                });
         });
     }
 
