@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+# A network device appeared (USB Ethernet dongle plugged in, ...): re-apply the saved port layout to it.
+ACTION=="add", SUBSYSTEM=="net", KERNEL!="lo|br*|veth*|docker*|wlan*|tailscale*|wg*|ifb*|tun*|dummy*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="lme-net@%k.service"

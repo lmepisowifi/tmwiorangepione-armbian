@@ -17,6 +17,11 @@
         sleep 2
     done
 
+    # Platform layer (Armbian / Orange Pi port): absent on the PGN6401V, where
+    # LME_PLATFORM stays empty and every platform branch below is skipped.
+    [ -f /lmepisowifi/platform.env ] && . /lmepisowifi/platform.env
+
+    if [ -z "$LME_PLATFORM" ]; then
     # --- STEP 1.4: Block HTTP from WAN ---
     iptables -I INPUT ! -i br0 -p tcp --dport 80 -j DROP 2>/dev/null
     
@@ -26,6 +31,11 @@
     boa -c /lmepisowifi/httpd &
     sleep 1
     busybox httpd -h /lmepisowifi/www2 -p 8080 -c /lmepisowifi/www2/httpd.conf
+    else
+    # Armbian: no boa (the board has no vendor web server); the admin UI is the
+    # patched BusyBox httpd from /lmepisowifi/bin, on WWW2_PORT.
+    busybox httpd -h /lmepisowifi/www2 -p "${WWW2_PORT:-8080}" -c /lmepisowifi/www2/httpd.conf
+    fi
     # Hotspot is now an installable module (see module_ctl.sh + the www2
     # Modules page). reconcile enforces the saved install/uninstall state and,
     # on the first boot after this update, migrates an existing built-in
@@ -44,6 +54,7 @@
         chmod +x /lmepisowifi/lmehspt.sh 2>/dev/null
         [ -x /lmepisowifi/lmehspt.sh ] && /lmepisowifi/lmehspt.sh &
     fi
+    if [ -z "$LME_PLATFORM" ]; then
     chmod +x /lmepisowifi/www2/sh/startup.sh
     /lmepisowifi/www2/sh/startup.sh &
 
@@ -52,6 +63,7 @@
     # script itself waits for the SDK startup to finish before touching routes.
     if [ -f /lmepisowifi/www2/data/br0_static.env ] && [ -f /lmepisowifi/www2/sh/br0static.sh ]; then
         sh /lmepisowifi/www2/sh/br0static.sh boot >/dev/null 2>&1 &
+    fi
     fi
 
     # --- STEP 1.5b: Replay power-outage coin sessions ---
@@ -123,7 +135,7 @@
             # can neither blank REMOTE_ADDR nor set COIN_BOOT_REPLAY.
             COIN_BOOT_REPLAY=1 REMOTE_ADDR="" \
             SID="$P_SID" AMOUNT="$P_AMOUNT" SIG="$P_SIG" RECOVER_MAC="$P_MAC" NODE_ID="$P_NODE" \
-                /bin/sh /lmepisowifi/hotspot/cgi-bin/coin_result.sh >/dev/null 2>&1
+                ${LME_SH:-/bin/sh} /lmepisowifi/hotspot/cgi-bin/coin_result.sh >/dev/null 2>&1
 
             # Safety net: if coin_result.sh couldn't clear it (e.g. a transient
             # failure) the mirror stays and is retried on the next boot. A
@@ -131,6 +143,7 @@
         done
     ) &
 
+    if [ -z "$LME_PLATFORM" ]; then
     # --- STEP 1.6: Start crond ---
     # /etc/crontabs is on the read-only squashfs rootfs, so crond is pointed
     # at /config/crontabs instead (writable, persists across reboots).
@@ -189,4 +202,5 @@
     fi
     if [ "$i" -lt 6 ]; then sleep 5; fi
 done; } >/dev/null 2>&1 &
+    fi # end Realtek-only steps (LME_PLATFORM empty)
 ) &

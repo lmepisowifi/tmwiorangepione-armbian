@@ -487,6 +487,19 @@ _wait_for_unlock() {
 do_apply() {
     _want="$1"   # optional explicit version; default = manifest latest
 
+    # Armbian / Orange Pi port: the OTA payload is built for the PGN6401V (MIPS binaries, Realtek
+    # startup.sh) and would replace the platform hooks. The port is updated by re-running its
+    # install.sh from a checkout instead; checking for a new version still works.
+    if [ -f "$ROOT/platform.env" ]; then
+        . "$ROOT/platform.env" 2>/dev/null
+        if [ -n "$LME_PLATFORM" ]; then
+            : > "$LOG"
+            set_status "failed"
+            log "OTA apply is disabled on the $LME_PLATFORM platform - update it with port/armbian/install.sh"
+            return 1
+        fi
+    fi
+
     # single-instance lock
     if ! ( set -C; : > "$LOCK" ) 2>/dev/null; then
         log "another OTA run is in progress — aborting"; return 1

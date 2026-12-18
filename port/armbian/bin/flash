@@ -1,0 +1,20 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwipgn6401v
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+#
+# flash — Realtek `flash get/set/all` compatibility: same store as `mib`.
+
+here=$(dirname "$0")
+case "$1" in
+    get|set|all) exec "$here/mib" "$@" ;;
+    *)           exit 0 ;;
+esac

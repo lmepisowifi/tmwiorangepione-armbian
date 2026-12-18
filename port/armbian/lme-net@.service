@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+[Unit]
+Description=lmepisowifi: apply the saved port layout to %i
+ConditionPathExists=/lmepisowifi/port/hotplug.sh
+After=lmepisowifi.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/lmepisowifi/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/lmepisowifi/bin/sh /lmepisowifi/port/hotplug.sh %i

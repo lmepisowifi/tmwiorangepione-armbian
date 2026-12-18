@@ -337,6 +337,8 @@ seed_globals() {
 [ -f /lmepisowifi/defaults.env ] && . /lmepisowifi/defaults.env
 seed_globals
 [ -f /lmepisowifi/globals.env ] && . /lmepisowifi/globals.env
+# Optional platform layer (Armbian / Orange Pi port). Absent on the PGN6401V, so this is a no-op there.
+[ -f /lmepisowifi/platform.env ] && . /lmepisowifi/platform.env
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Customizable Telegram/Discord message templates
@@ -1134,6 +1136,7 @@ cleanup_old_hotspot() {
     rm -f /tmp/hotspot_subnet.mark
     iptables -t nat -F HOTSPOT 2>/dev/null
     iptables -t nat -X HOTSPOT 2>/dev/null
+    type platform_firewall_cleanup >/dev/null 2>&1 && platform_firewall_cleanup
     iptables -t filter -D FORWARD -d $NODEMCU_IP -j DROP 2>/dev/null
     if [ -f "$NODEMCU_PRIMARY_FW_MARK" ]; then
         while IFS= read -r _old_ip; do
@@ -1473,6 +1476,8 @@ setup_firewall() {
     echo 1 > /proc/sys/net/ipv4/ip_forward
     # Apply anti-tethering if enabled
     case "${ANTI_TETHER:-0}" in 1|yes|true) setup_anti_tether ;; esac
+    # Platform layer (Armbian port): hotspot INPUT chain, per-LAN-interface egress drops. Undefined on the PGN6401V.
+    type platform_firewall_extra >/dev/null 2>&1 && platform_firewall_extra
 }
 
 # ============================================================
@@ -3515,6 +3520,10 @@ restart_stale_bot() {
     echo $! > /tmp/telegram_bot.pid
     return 0
 }
+
+# Platform overrides (Armbian / Orange Pi port): redefines the few functions that depend on the Realtek SDK.
+# Sourced here, after every function is defined and before the main sequence, in --lib mode as well.
+[ -n "$LME_PLATFORM" ] && [ -f "$LME_PORT_DIR/overrides.sh" ] && . "$LME_PORT_DIR/overrides.sh"
 
 # Guard: if the admin UI stopped the hotspot, exit without starting.
 # Default is "1" (missing var → start normally) so the very first run,

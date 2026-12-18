@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwipgn6401v
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .field-hint { font-size: 11.5px; color: var(--text-secondary); margin-top: 3px; }
+        code { color: var(--text-soft, #ccc); font-size: 12px; }
+        .pill { display:inline-block; padding:2px 9px; border-radius:10px; font-size:11.5px; border:1px solid var(--border-color); color:var(--text-secondary); }
+        .pill.on  { color:#3ecf8e; border-color:#3ecf8e66; }
+        .pill.bad { color:#f0616d; border-color:#f0616d66; }
+        .live-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; margin-top:10px; }
+        .live-cell { border:1px solid var(--border-color); border-radius:8px; padding:8px 10px; }
+        .live-cell .k { font-size:11px; color:var(--text-secondary); }
+        .live-cell .v { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+        .gpio-only-off { opacity:.5; pointer-events:none; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <div id="overlay-blur"></div>
+    <div id="overlay-msg">
+        <div id="overlay-spinner"></div>
+        <span id="overlay-text"></span>
+    </div>
+</div>
+
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:860px;">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <h5 class="mb-0" style="font-size:15px;">Hotspot — GPIO Coin Slot</h5>
+        <span><span class="pill" id="svc-pill">…</span></span>
+    </div>
+
+    <div class="field-hint mb-3" style="font-size:12.5px;">
+        Wire a coin acceptor straight to the Orange Pi's header instead of (or as well as) a NodeMCU.
+        It shows up to customers as one more coin slot; rates, the coin bank and power-cut recovery work exactly as they do for a NodeMCU.
+    </div>
+
+    <!-- ── Enable ───────────────────────────────────────────── -->
+    <div class="card mb-3">
+        <div class="card-header">Coin Slot</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12 col-sm-8">
+                    <label class="form-label">Name shown to customers</label>
+                    <input type="text" class="form-control" id="f-title" maxlength="40" placeholder="GPIO Coin Slot">
+                    <div class="field-hint">Letters, digits, space, <code>. _ -</code></div>
+                </div>
+                <div class="col-12 col-sm-4 d-flex align-items-end">
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="f-enabled">
+                        <label class="form-check-label" for="f-enabled">Enabled</label>
+                    </div>
+                </div>
+            </div>
+            <div class="field-hint mt-2" id="reg-hint"></div>
+        </div>
+    </div>
+
+    <div id="cfg-wrap">
+    <!-- ── Pulse input ──────────────────────────────────────── -->
+    <div class="card mb-3">
+        <div class="card-header">Coin Pulse Input</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12 col-sm-6">
+                    <label class="form-label">Header pin</label>
+                    <select class="form-select" id="f-pin"></select>
+                    <div class="field-hint" id="pin-hint">Only PA and PG pins can detect pulses (ports C and D have no interrupts).</div>
+                </div>
+                <div class="col-6 col-sm-3">
+                    <label class="form-label">Pulse level</label>
+                    <select class="form-select" id="f-active">
+                        <option value="low">Low (pulls to ground)</option>
+                        <option value="high">High</option>
+                        <option value="auto">Auto-detect</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-3">
+                    <label class="form-label">Pull resistor</label>
+                    <select class="form-select" id="f-bias">
+                        <option value="auto">Automatic</option>
+                        <option value="up">Pull-up</option>
+                        <option value="down">Pull-down</option>
+                        <option value="none">None</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-3">
+                    <label class="form-label">Pesos per pulse</label>
+                    <input type="number" class="form-control" id="f-value" min="1" max="100">
+                </div>
+            </div>
+            <details class="mt-3">
+                <summary style="font-size:12.5px;cursor:pointer;color:var(--text-secondary);">Pulse filter (advanced)</summary>
+                <div class="row g-3 mt-1">
+                    <div class="col-12 col-sm-4">
+                        <label class="form-label">Shortest valid pulse (ms)</label>
+                        <input type="number" class="form-control" id="f-min" min="0.5" max="100" step="0.5">
+                        <div class="field-hint">Shorter is rejected as a spark or noise (NodeMCU: 8).</div>
+                    </div>
+                    <div class="col-12 col-sm-4">
+                        <label class="form-label">Longest valid pulse (ms)</label>
+                        <input type="number" class="form-control" id="f-max" min="10" max="1000" step="1">
+                        <div class="field-hint">Longer is rejected as a stuck line (NodeMCU: 200).</div>
+                    </div>
+                    <div class="col-12 col-sm-4">
+                        <label class="form-label">Debounce (ms)</label>
+                        <input type="number" class="form-control" id="f-gap" min="0" max="200">
+                        <div class="field-hint">Pulses closer than this count once (NodeMCU: 15).</div>
+                    </div>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <!-- ── Inhibit output ───────────────────────────────────── -->
+    <div class="card mb-3">
+        <div class="card-header">Inhibit Output (optional)</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12 col-sm-6">
+                    <label class="form-label">Header pin</label>
+                    <select class="form-select" id="f-inh"></select>
+                    <div class="field-hint">Drives the acceptor's enable/inhibit wire so it only takes coins while a customer is on the Insert Coin screen. Leave on “None” if your acceptor has no such wire (coins inserted at other times are then not counted).</div>
+                </div>
+                <div class="col-12 col-sm-6">
+                    <label class="form-label">Acceptor takes coins when the pin is</label>
+                    <select class="form-select" id="f-inha">
+                        <option value="high">High</option>
+                        <option value="low">Low</option>
+                    </select>
+                    <div class="field-hint">Most Philippine acceptors: High = accept, Low = block.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    </div>
+
+    <div class="d-flex gap-2 flex-wrap mb-3">
+        <button class="btn btn-primary" id="btn-save">Save</button>
+        <button class="btn btn-outline-secondary" id="btn-reload">Discard</button>
+    </div>
+
+    <!-- ── Wiring test ──────────────────────────────────────── -->
+    <div class="card mb-3">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <span>Wiring Test</span>
+            <span>
+                <button class="btn btn-sm btn-outline-primary" id="btn-test">Start test (60 s)</button>
+            </span>
+        </div>
+        <div class="card-body">
+            <div class="field-hint">Opens the acceptor without a customer and counts what arrives. Insert a coin: the pin level should flip, and “Valid pulses” should go up by the coin's pulse count. Save your settings first.</div>
+            <div class="live-grid" id="live-grid"></div>
+            <div class="field-hint mt-2" id="live-note"></div>
+        </div>
+    </div>
+
+    <!-- ── Wiring notes ─────────────────────────────────────── -->
+    <div class="card mb-4">
+        <div class="card-header">Wiring</div>
+        <div class="card-body" style="font-size:12.5px;line-height:1.55;">
+            <ul class="mb-2" style="padding-left:18px;">
+                <li>The header is <strong>3.3 V logic and not 5 V tolerant</strong>. A 12 V acceptor's pulse output must go through an optocoupler or a divider; do not connect it directly.</li>
+                <li>Share a ground (any <code>GND</code> pin) between the board and the acceptor.</li>
+                <li>Default pins: pulses on <strong>pin 29 (PA7)</strong>, inhibit on <strong>pin 31 (PA8)</strong>. Both are plain GPIO with no other function on the Orange Pi One.</li>
+                <li>Pins 3, 5, 27 and 28 have 2 kΩ pull-ups on the board (idle high); use them only with “Pulse level: Low”.</li>
+                <li>If the board loses power or this service stops, the inhibit pin floats. Choose an acceptor that blocks coins when the inhibit wire is unconnected, or add a pull-down/pull-up resistor to the blocking level.</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script src="/js/gpiocoin.js?v=1.0.0"></script>
+</body>
+</html>

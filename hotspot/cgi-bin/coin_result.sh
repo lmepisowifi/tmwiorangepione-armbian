@@ -305,19 +305,26 @@ if [ "$LOCAL_REPLAY" != "1" ]; then
     N_MAC=$(_node_field "$CALL_NODE" 4)
 
     # --- Guard 2: Verify NodeMCU MAC via ARP (fail closed) ---
-    EXPECTED_MAC=$(printf '%s' "$N_MAC" | tr -d ':' | tr 'A-F' 'a-f' | \
-        sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
-    CALLER_MAC=$(awk -v ip="$REMOTE_ADDR" '$1==ip {print tolower($4); exit}' /proc/net/arp 2>/dev/null)
-    if [ -z "$CALLER_MAC" ]; then
-        # Cache miss (e.g. stale/expired ARP entry) — force a resolution
-        # attempt before deciding anything. Silently falling through to
-        # Guard 1's source-IP-only check here would make this endpoint
-        # spoofable by anyone on the shared LAN segment; a missing ARP
-        # entry must be treated the same as a mismatched one, not skipped.
-        ping -c 1 -W 1 "$REMOTE_ADDR" >/dev/null 2>&1
+    # A coin acceptor wired to this board's own GPIO pins (port/armbian/gpiocoin, the
+    # Orange Pi port) posts from 127.0.0.1 and has no MAC. Only a process on this box can
+    # have a loopback source address (the kernel drops it on every other interface), the
+    # source IP must still match a registered node (Guard 1) and the PSK signature is
+    # still checked (Guard 3), so the ARP check is skipped for that one address only.
+    if [ "$REMOTE_ADDR" != "127.0.0.1" ]; then
+        EXPECTED_MAC=$(printf '%s' "$N_MAC" | tr -d ':' | tr 'A-F' 'a-f' | \
+            sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
         CALLER_MAC=$(awk -v ip="$REMOTE_ADDR" '$1==ip {print tolower($4); exit}' /proc/net/arp 2>/dev/null)
+        if [ -z "$CALLER_MAC" ]; then
+            # Cache miss (e.g. stale/expired ARP entry) — force a resolution
+            # attempt before deciding anything. Silently falling through to
+            # Guard 1's source-IP-only check here would make this endpoint
+            # spoofable by anyone on the shared LAN segment; a missing ARP
+            # entry must be treated the same as a mismatched one, not skipped.
+            ping -c 1 -W 1 "$REMOTE_ADDR" >/dev/null 2>&1
+            CALLER_MAC=$(awk -v ip="$REMOTE_ADDR" '$1==ip {print tolower($4); exit}' /proc/net/arp 2>/dev/null)
+        fi
+        [ -n "$CALLER_MAC" ] && [ "$CALLER_MAC" = "$EXPECTED_MAC" ] || _err "MAC mismatch"
     fi
-    [ -n "$CALLER_MAC" ] && [ "$CALLER_MAC" = "$EXPECTED_MAC" ] || _err "MAC mismatch"
 
     [ "$REQUEST_METHOD" = "POST" ] || _err "POST required"
 

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+[Unit]
+Description=lmepisowifi direct-GPIO coin slot (stands in for a NodeMCU)
+After=lmepisowifi.service
+ConditionPathExists=/lmepisowifi/port/gpiocoin.conf
+ConditionPathExists=/lmepisowifi/port/gpiocoin
+
+[Service]
+Type=simple
+# Not PrivateTmp: the daemon reads /tmp/coin_config.env, which the hotspot rewrites.
+ExecStart=/lmepisowifi/port/gpiocoin -c /lmepisowifi/port/gpiocoin.conf
+Restart=on-failure
+RestartSec=5
+# Block coins again if the daemon is stopped (the inhibit line is released with the process).
+NoNewPrivileges=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

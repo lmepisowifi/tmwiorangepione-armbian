@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+[Unit]
+Description=lmepisowifi piso WiFi hotspot (Armbian port)
+After=network-pre.target systemd-modules-load.service local-fs.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/lmepisowifi
+Environment=PATH=/lmepisowifi/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=/lmepisowifi/port/prepare.sh
+ExecStartPre=-/lmepisowifi/bin/sh /lmepisowifi/www2/sh/ports.sh apply
+ExecStart=/lmepisowifi/bin/sh /lmepisowifi/startup.sh
+ExecStop=-/lmepisowifi/bin/sh /lmepisowifi/port/stop.sh
+TimeoutStartSec=180
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

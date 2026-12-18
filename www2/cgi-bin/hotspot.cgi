@@ -821,6 +821,11 @@ wlan_iface_is_client() {
     printf '%s' "$CMODE"
 }
 
+# Platform layer (Armbian / Orange Pi port): replaces the two MIB-based helpers above with mac80211
+# ones and adds platform_iface_skip(). Absent on the PGN6401V, so nothing changes there.
+[ -f /lmepisowifi/platform.env ] && . /lmepisowifi/platform.env
+[ -n "$LME_PLATFORM" ] && [ -f "$LME_PORT_DIR/hotspot_cgi_hooks.sh" ] && . "$LME_PORT_DIR/hotspot_cgi_hooks.sh"
+
 # General-purpose application/x-www-form-urlencoded decoder.
 # Decodes ANY %XX sequence (not a hardcoded subset) plus + as space.
 # Verified under busybox awk: spaces encoded as %20 decode correctly;
@@ -3827,6 +3832,7 @@ if echo "$QS" | $BB grep -q "action=ifaces_get"; then
     IF_SEP=""
     for ifpath in /sys/class/net/*; do
         iface=$(basename "$ifpath")
+        type platform_iface_skip >/dev/null 2>&1 && platform_iface_skip "$iface" && continue
         case "$iface" in
             lo|br*|sit*|ip6*|ppp*|tunl*|gre*|dummy*|mon.*|nas*|eth0|pwlan0) continue ;;
             eth0.*)
@@ -3844,7 +3850,7 @@ if echo "$QS" | $BB grep -q "action=ifaces_get"; then
         op=$(cat  "/sys/class/net/$iface/operstate" 2>/dev/null)
         type_f=$(cat "/sys/class/net/$iface/type" 2>/dev/null)
         iface_type=""
-        case "$iface" in wlan*) iface_type="WLAN" ;; eth*)  iface_type="Ethernet" ;; esac
+        case "$iface" in wlan*) iface_type="WLAN" ;; eth*|en[dxpos]*|u??????.*) iface_type="Ethernet" ;; esac
         is_up="false"; [ "$op" = "up" ] && is_up="true"
         # Check if it's in the bridge right now
         in_bridge="false"

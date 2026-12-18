@@ -216,7 +216,7 @@ setInterval(function () {
     // ================================================================
     var NAV = [
         { label: 'Home',  href: '/index.html' },
-        { label: 'WLAN',  children: [
+        { label: 'WLAN',  rtk: true, children: [
             { label: 'WiFi Basic',    href: '/wlanbasic.html'     },
             { label: 'Security',      href: '/wlansecurity.html'  },
             { label: 'WPS',           href: '/wlanwps.html'       },
@@ -226,11 +226,11 @@ setInterval(function () {
             { label: 'STA Info',  href: '/wlansta.html'     },
         ]},
         { label: 'LAN',     href: '/lan.html' },
-        { label: 'Interfaces', children: [
+        { label: 'Interfaces', rtk: true, children: [
             { label: 'WAN Profiles', href: '/wan-profile.html' },
             { label: 'DHCP Client', href: '/wan-repurpose.html' },
         ]},
-        { label: 'Domain Blocking', href: '/domainblk.html' },
+        { label: 'Domain Blocking', href: '/domainblk.html', rtk: true },
         { label: 'Hotspot', module: 'hotspot', children: [
             { label: 'Controls',        href: '/hotspot.html',           hotspot: 'always'  },
             { label: 'Interfaces',      href: '/hotspot-ifaces.html',    hotspot: 'always'  },
@@ -240,6 +240,7 @@ setInterval(function () {
             { label: 'Portal',          href: '/hotspot-portal.html',    hotspot: 'always'  },
             { label: 'Internet Rates',  href: '/hotspot-rates.html',     hotspot: 'enabled' },
             { label: 'NodeMCUs',        href: '/hotspot-nodemcus.html',  hotspot: 'enabled' },
+            { label: 'GPIO Coin Slot',  href: '/gpiocoin.html',          hotspot: 'always', port: true },
             { label: 'Sessions',        href: '/hotspot-sessions.html',  hotspot: 'enabled' },
             { label: 'Vouchers',        href: '/hotspot-vouchers.html',  hotspot: 'enabled' },
             { label: 'Whitelist',       href: '/hotspot-whitelist.html', hotspot: 'enabled' },
@@ -247,17 +248,17 @@ setInterval(function () {
         { label: 'Terminal', href: '/terminal.html' },
         { label: 'System', children: [
             { label: 'Settings',         href: '/system.html'        },
-            { label: 'Timezone',         href: '/timezone.html'      },
+            { label: 'Timezone',         href: '/timezone.html', rtk: true },
             { label: 'Accounts',         href: '/accounts.html'      },
-            { label: 'GPON Settings',    href: '/gpon.html'          },
-            { label: 'OMCI Settings',    href: '/omci.html'          },
-            { label: 'EPON Settings',    href: '/epon.html'          },
-            { label: 'Tailscale',        href: '/tailscale.html', module: 'tailscale' },
-            { label: 'TR-069',           href: '/tr069.html'         },
-            { label: 'MIB Configuration', href: '/mibconfig.html'    },
+            { label: 'GPON Settings',    href: '/gpon.html', rtk: true },
+            { label: 'OMCI Settings',    href: '/omci.html', rtk: true },
+            { label: 'EPON Settings',    href: '/epon.html', rtk: true },
+            { label: 'Tailscale',        href: '/tailscale.html', module: 'tailscale', rtk: true },
+            { label: 'TR-069',           href: '/tr069.html', rtk: true },
+            { label: 'MIB Configuration', href: '/mibconfig.html', rtk: true },
             { label: 'Reboot',           href: '/reboot.html'        },
         ]},
-        { label: 'Firmware', children: [
+        { label: 'Firmware', rtk: true, children: [
             { label: 'Boot Partitions',  href: '/bootpart.html'      },
             { label: 'Firmware Upload',  href: '/fwupload.html'      },
         ]},
@@ -265,7 +266,7 @@ setInterval(function () {
             { label: 'Dashboard Layout', href: '/dashboard-layout.html' },
             { label: 'Modules',          href: '/modules.html'       },
             { label: 'Assistant',        href: '/assistant.html'     },
-            { label: 'Software Update',  href: '/ota.html'           },
+            { label: 'Software Update',  href: '/ota.html', rtk: true },
         ]},
     ];
     // ================================================================
@@ -330,6 +331,12 @@ setInterval(function () {
     // Capture before any async so it stays valid inside .then() callbacks
     var _script = document.currentScript;
 
+    // Which hardware this build runs on: "rtl9607c" (the PGN6401V ONT, default) or "armbian" (the Orange Pi port).
+    // Resolved from lme.cgi?action=system_status; pages that differ per platform (lan.html) wait on window.lmePlatformReady.
+    var PLATFORM = 'rtl9607c';
+    var _platResolve;
+    window.lmePlatformReady = new Promise(function (res) { _platResolve = res; });
+
     function buildNavHtml(filteredNAV, hotspotRunning, aiOn) {
         return [
             '<nav class="navbar navbar-expand-lg bg-body-tertiary">',
@@ -337,7 +344,7 @@ setInterval(function () {
             '    <a class="navbar-brand d-flex align-items-center" href="/index.html">',
             '      <img src="/img/logo.png" alt="Icon" class="header-icon">',
             '      <div class="header-divider"></div>',
-            '      <span class="brand-text">PGN6401V</span>',
+            '      <span class="brand-text">' + (PLATFORM === 'armbian' ? 'Orange Pi' : 'PGN6401V') + '</span>',
             '    </a>',
             '    <button class="navbar-toggler" type="button"',
             '            data-bs-toggle="collapse" data-bs-target="#navbarNav">',
@@ -350,7 +357,7 @@ setInterval(function () {
             '      <div class="nav-actions">',
             '        <span id="lme-theme-slot"></span>',
             '        <button type="button" class="btn btn-outline-light" id="lme-ai-btn"' + (aiOn ? '' : ' style="display:none"') + '>Assistant</button>',
-            '        <button type="button" class="btn btn-outline-light" id="lme-quicksetup-btn">Quick Setup</button>',
+            (PLATFORM === 'armbian' ? '' : '        <button type="button" class="btn btn-outline-light" id="lme-quicksetup-btn">Quick Setup</button>'),
             '        <button class="btn btn-outline-danger" onclick="logout()">Logout</button>',
             '      </div>',
             '    </div>',
@@ -368,13 +375,16 @@ setInterval(function () {
     function renderNav(showGpon, showEpon, hotspotRunning, installedMap, aiOn) {
         aiOn = (aiOn === true);       // unknown (no answer yet or an error) counts as off: the Assistant is off by default
         function modOk(m){ return !m || (installedMap && installedMap[m]); }
+        var onPort = (PLATFORM === 'armbian');
         var filteredNAV = NAV
-            // Hide whole groups (e.g. Hotspot) whose module isn't installed.
-            .filter(function(item) { return modOk(item.module); })
+            // Hide whole groups (e.g. Hotspot) whose module isn't installed, and Realtek-only pages on the Orange Pi port.
+            .filter(function(item) { return modOk(item.module) && !(onPort && item.rtk) && !(item.port && !onPort); })
             .map(function(item) {
                 if (!item.children) return item;
                 var fc = item.children.filter(function(c) {
                     if (!modOk(c.module)) return false;   // hide pages (e.g. Tailscale) whose module isn't installed
+                    if (onPort && c.rtk) return false;
+                    if (c.port && !onPort) return false;   // Orange Pi-only pages (GPIO Coin Slot)
                     if (c.href === '/gpon.html' || c.href === '/omci.html') return showGpon;
                     if (c.href === '/epon.html') return showEpon;
                     return true;
@@ -452,6 +462,8 @@ setInterval(function () {
         navFetchJson('/cgi-bin/ai.cgi?action=state', null)      // is the Assistant switched on? (no answer = off)
     ]).then(function(results) {
         var sys = results[0]; var hsp = results[1]; var mod = results[2]; var ai = results[3];
+        PLATFORM = (sys && sys.platform === 'armbian') ? 'armbian' : 'rtl9607c';
+        _platResolve(PLATFORM);
         var isGpon = (String(sys.pon_mode) === '1');
         var isEpon = (String(sys.pon_mode) === '2');
         var hotspotRunning = (hsp.hotspot_running === true);
@@ -463,6 +475,6 @@ setInterval(function () {
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
         }
         renderNav(isGpon, isEpon, hotspotRunning, installedMap, !!(ai && ai.enabled === true));
-    }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false }); });
+    }).catch(function() { _platResolve('rtl9607c'); renderNav(true, false, false, { hotspot: true, tailscale: false }); });
 }());
 

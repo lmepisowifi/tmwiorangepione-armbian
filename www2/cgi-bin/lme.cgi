@@ -422,6 +422,33 @@ ss_finish() {
 }
 
 # ==========================================
+# PLATFORM LAYER (Armbian / Orange Pi port): Ethernet ports, USB-Ethernet and VLANs.
+# GET and POST. Absent on the PGN6401V (no platform.env), so the block is skipped there.
+# ==========================================
+if [ -f /lmepisowifi/platform.env ] && qs_has "action=ports_"; then
+    . /lmepisowifi/platform.env
+    if [ -n "$LME_PLATFORM" ] && [ -f /lmepisowifi/www2/sh/ports.sh ]; then
+        printf "Status: 200 OK\r\n"
+        printf "Content-Type: application/json\r\n"
+        printf "Cache-Control: no-store\r\n\r\n"
+        busybox sh /lmepisowifi/www2/sh/ports.sh cgi
+        exit 0
+    fi
+fi
+
+# Direct-GPIO coin slot (Orange Pi port only; www2/gpiocoin.html).
+if [ -f /lmepisowifi/platform.env ] && qs_has "action=gpio_"; then
+    . /lmepisowifi/platform.env
+    if [ -n "$LME_PLATFORM" ] && [ -f /lmepisowifi/www2/sh/gpiocoin.sh ]; then
+        printf "Status: 200 OK\r\n"
+        printf "Content-Type: application/json\r\n"
+        printf "Cache-Control: no-store\r\n\r\n"
+        busybox sh /lmepisowifi/www2/sh/gpiocoin.sh cgi
+        exit 0
+    fi
+fi
+
+# ==========================================
 # GET MODE
 # ==========================================
 if [ "$REQUEST_METHOD" = "GET" ]; then
@@ -551,10 +578,13 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         [ -z "$PON_MODE" ] && PON_MODE=1
         [ -z "$PON_AUTO" ] && PON_AUTO=1
         [ -z "$WAN_PHY_PORT" ] && WAN_PHY_PORT=5
+        # "platform" tells www2 which pages apply: rtl9607c = the Realtek ONT, armbian = the Orange Pi port.
+        PLATFORM_ID=rtl9607c
+        [ -f /lmepisowifi/platform.env ] && PLATFORM_ID=$(. /lmepisowifi/platform.env 2>/dev/null; printf '%s' "${LME_PLATFORM:-rtl9607c}" | busybox tr -cd 'a-z0-9_')
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        printf '{"hw_serial_no":"%s","mac":"%s","pon_mode":%s,"pon_auto":%s,"wan_phy_port":%s,"device_name":"%s"}' \
-            "$ESC_HW_SERIAL" "$MAC" "$PON_MODE" "$PON_AUTO" "$WAN_PHY_PORT" "$ESC_DEVICE_NAME"
+        printf '{"hw_serial_no":"%s","mac":"%s","pon_mode":%s,"pon_auto":%s,"wan_phy_port":%s,"device_name":"%s","platform":"%s"}' \
+            "$ESC_HW_SERIAL" "$MAC" "$PON_MODE" "$PON_AUTO" "$WAN_PHY_PORT" "$ESC_DEVICE_NAME" "$PLATFORM_ID"
         exit 0
     fi
 

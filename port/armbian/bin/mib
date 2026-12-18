@@ -1,0 +1,147 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwipgn6401v
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+#
+# mib — stand-in for the Realtek SDK's `mib` tool on the Armbian / Orange Pi
+# port. The hotspot code (auth.cgi, lme.cgi, lmehspt.sh, module_ctl.sh ...)
+# reads and writes a handful of MIB keys; on a PC-class board there is no
+# vendor flash MIB, so the keys live in a plain KEY=VALUE file instead.
+#
+#   mib get KEY            prints "KEY=VALUE" (nothing when the key is unknown)
+#   mib set KEY VALUE...   stores the value (the rest of the line, spaces kept)
+#   mib commit             no-op (every set is already durable)
+#   mib all                prints the whole store
+#
+# Store: $MIB_FILE (default /lmepisowifi/port/mib.env), root-only (mode 600).
+# Keys the Realtek-only pages would need but this board cannot answer return
+# nothing, exactly like an absent key on the real tool.
+
+MIB_FILE="${MIB_FILE:-/lmepisowifi/port/mib.env}"
+MIB_LOCK="${MIB_LOCK:-/tmp/mib.lock}"
+
+die() { echo "mib: $*" >&2; exit 2; }
+
+valid_key() {
+    case "$1" in
+        ''|*[!A-Za-z0-9_.]*) return 1 ;;
+    esac
+    return 0
+}
+
+# Value stored for $1, or nothing. Exact key match (keys contain dots).
+store_get() {
+    [ -f "$MIB_FILE" ] || return 0
+    awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; found = 1; exit } END { exit !found }' "$MIB_FILE"
+}
+
+first_eth() {
+    # First physical (has /device) non-wireless interface.
+    for _d in /sys/class/net/*; do
+        _n=${_d##*/}
+        [ -e "$_d/device" ] || continue
+        [ -d "$_d/wireless" ] && continue
+        case "$_n" in lo|br*|veth*|docker*) continue ;; esac
+        echo "$_n"; return 0
+    done
+    return 1
+}
+
+# Defaults for keys the hotspot code reads. Printed only when the store has no
+# value, so `mib set` always wins.
+default_for() {
+    case "$1" in
+        PON_MODE)        echo 1 ;;     # "GPON": never claims an RJ45 port as WAN
+        AUTO_PON_MODE)   echo 0 ;;
+        WAN_PHY_PORT)    echo 5 ;;     # the PON port number: claims no LAN port
+        DHCP_MODE)       echo 2 ;;
+        LAN_SUBNET)      echo 255.255.255.0 ;;
+        SUSER_NAME)      echo admin ;;
+        DEVICE_NAME)     hostname 2>/dev/null ;;
+        HW_SERIAL_NO)    tr -d '\n' < /etc/machine-id 2>/dev/null | cut -c1-12 ;;
+        ELAN_MAC_ADDR)
+            _e=$(first_eth) && tr -d ':\n' < "/sys/class/net/$_e/address" 2>/dev/null
+            ;;
+        LAN_IP_ADDR)
+            ip -4 -o addr show dev "${HOTSPOT_BR:-br1}" 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4; exit}'
+            ;;
+        SUSER_PASSWORD)
+            # Never an empty password: auth.cgi would then accept an empty form field. Until the installer
+            # (or `mib set SUSER_PASSWORD ...`) stores a real one, answer with a fresh random value on every
+            # call: nothing can match it, and nothing is stored behind the admin's back.
+            dd if=/dev/urandom bs=18 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \n'
+            ;;
+    esac
+}
+
+lock() {
+    _i=0
+    while ! mkdir "$MIB_LOCK" 2>/dev/null; do
+        _i=$((_i + 1))
+        [ "$_i" -gt 50 ] && { rmdir "$MIB_LOCK" 2>/dev/null; mkdir "$MIB_LOCK" 2>/dev/null && break; die "lock timeout"; }
+        sleep 0.1 2>/dev/null || sleep 1
+    done
+}
+unlock() { rmdir "$MIB_LOCK" 2>/dev/null; }
+
+# Atomic replace of one key (temp file in the same directory + rename).
+store_set() {
+    _dir=${MIB_FILE%/*}
+    mkdir -p "$_dir" 2>/dev/null
+    _tmp="$MIB_FILE.tmp.$$"
+    umask 077
+    {
+        [ -f "$MIB_FILE" ] && awk -F= -v k="$1" '$1 != k' "$MIB_FILE"
+        printf '%s=%s\n' "$1" "$2"
+    } > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    chmod 600 "$_tmp" 2>/dev/null
+    mv "$_tmp" "$MIB_FILE"
+}
+
+cmd="$1"
+case "$cmd" in
+    get)
+        valid_key "$2" || die "bad key"
+        v=$(store_get "$2")
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            v=$(default_for "$2")
+            [ -n "$v" ] || exit 0
+        fi
+        printf '%s=%s\n' "$2" "$v"
+        ;;
+    set)
+        valid_key "$2" || die "bad key"
+        key="$2"; shift 2
+        val="$*"
+        case "$val" in *'
+'*) die "value must be one line" ;; esac
+        lock
+        store_set "$key" "$val"
+        rc=$?
+        unlock
+        exit $rc
+        ;;
+    commit|init|reload)
+        exit 0
+        ;;
+    all|dump)
+        [ -f "$MIB_FILE" ] && cat "$MIB_FILE"
+        exit 0
+        ;;
+    getname)
+        exit 0
+        ;;
+    *)
+        echo "usage: mib get KEY | mib set KEY VALUE | mib commit | mib all" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,52 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwipgn6401v
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+#
+# udhcpc.script — BusyBox udhcpc event script used by ports.sh when neither
+# NetworkManager nor systemd-networkd manages the interface (runtime backend).
+# udhcpc exports: interface ip mask subnet router dns domain
+# ports.sh exports: LME_ROLE (wan|lan) and LME_METRIC.
+
+[ -n "$interface" ] || exit 0
+metric="${LME_METRIC:-100}"
+
+case "$1" in
+    deconfig)
+        ip -4 addr flush dev "$interface" 2>/dev/null
+        ip link set dev "$interface" up 2>/dev/null
+        ;;
+    bound|renew)
+        pfx="$mask"
+        if [ -z "$pfx" ] && [ -n "$subnet" ]; then
+            # dotted mask -> prefix length
+            pfx=0
+            for o in $(echo "$subnet" | tr '.' ' '); do
+                case "$o" in 255) pfx=$((pfx + 8)) ;; 254) pfx=$((pfx + 7)) ;; 252) pfx=$((pfx + 6)) ;;
+                             248) pfx=$((pfx + 5)) ;; 240) pfx=$((pfx + 4)) ;; 224) pfx=$((pfx + 3)) ;;
+                             192) pfx=$((pfx + 2)) ;; 128) pfx=$((pfx + 1)) ;; esac
+            done
+        fi
+        [ -n "$pfx" ] || pfx=24
+        ip addr replace "$ip/$pfx" dev "$interface" 2>/dev/null
+        if [ "$LME_ROLE" = wan ] && [ -n "$router" ]; then
+            for r in $router; do
+                ip route replace default via "$r" dev "$interface" metric "$metric" 2>/dev/null
+                break
+            done
+        fi
+        if [ -n "$dns" ] && command -v resolvectl >/dev/null 2>&1; then
+            resolvectl dns "$interface" $dns >/dev/null 2>&1
+            [ -n "$domain" ] && resolvectl domain "$interface" $domain >/dev/null 2>&1
+        fi
+        ;;
+esac
+exit 0

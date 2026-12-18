@@ -68,6 +68,21 @@
         .lan-cfg { margin-top: 14px; padding: 12px 16px; border-radius: 8px; background: var(--lme-tint-1, rgba(255,255,255,.04)); }
         .lan-cfg[hidden] { display: none; }
         .lan-cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+
+        /* Orange Pi / Armbian port: the Realtek-only cards (LAN IP, DHCP, the 4 switch ports) are hidden and the
+           Interfaces card shown. nav.js resolves the platform from lme.cgi?action=system_status. */
+        .port-only { display: none; }
+        .on-port .port-only { display: block; }
+        .on-port .rtk-only { display: none !important; }
+        .if-row { border: 1px solid var(--bs-border-color, rgba(255,255,255,.15)); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+        .if-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+        .if-name { font-weight: 600; font-size: 15px; }
+        .if-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--text-muted, #8a8a8a); }
+        .if-dot.up { background: var(--lme-port-up, #a3d714); }
+        .if-meta { font-size: 12px; color: var(--text-secondary); }
+        .if-tag { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; color: var(--text-secondary); }
+        .if-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+        .if-grid label { font-size: 12px; color: var(--text-secondary); margin-bottom: 2px; display: block; }
     </style>
 </head>
 <body>
@@ -85,7 +100,7 @@
         <div class="row justify-content-center g-4">
 
             <!-- LAN IP Configuration card -->
-            <div class="col-md-10">
+            <div class="col-md-10 rtk-only">
                 <div class="card">
                     <div class="card-header">LAN IP Configuration</div>
                     <div class="card-body">
@@ -113,7 +128,7 @@
 
             <!-- DHCP card: the mode (server / relay / br0 client / disabled, like stock boa's DHCP Mode
                  page) plus the server settings, which are hidden while DHCP is disabled -->
-            <div class="col-md-10">
+            <div class="col-md-10 rtk-only">
                 <div class="card">
                     <div class="card-header">DHCP</div>
                     <div class="card-body">
@@ -225,7 +240,7 @@
             </div>
 
             <!-- LAN Ports card: the status page's port tiles, with the settings of the selected port under them -->
-            <div class="col-md-10">
+            <div class="col-md-10 rtk-only">
                 <div class="card">
                     <div class="card-header">LAN Ports</div>
                     <div class="card-body">
@@ -294,6 +309,45 @@
                             </div>
                             <button type="button" class="btn btn-primary w-100"
                                     id="save-btn-4" onclick="savePort(4)">Save</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Interfaces card (Orange Pi / Armbian port only): Ethernet ports, USB-Ethernet dongles and VLANs -->
+            <div class="col-md-10 port-only">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span>Network Interfaces</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="loadPorts()">Refresh</button>
+                    </div>
+                    <div class="card-body">
+                        <p class="text-secondary" style="font-size:13px">
+                            Give each port a role: <b>WAN</b> is the uplink the hotspot sells,
+                            <b>LAN</b> is your own network (kept apart from the hotspot: hotspot customers cannot reach it),
+                            <b>Hotspot</b> puts the port in the hotspot bridge, <b>Unused</b> parks it.
+                            A VLAN on a managed switch is a port like any other.
+                            Changing the hotspot membership takes effect when the hotspot restarts (Hotspot &gt; Controls).
+                        </p>
+                        <div id="if-list"><span class="text-secondary">Loading&hellip;</span></div>
+                        <hr>
+                        <div class="fw-semibold mb-2">Add VLAN</div>
+                        <div class="row g-2 align-items-end">
+                            <div class="col-sm-4">
+                                <label for="vlan-parent" class="form-label mb-1" style="font-size:12px">Parent port</label>
+                                <select class="form-select" id="vlan-parent"></select>
+                            </div>
+                            <div class="col-sm-3">
+                                <label for="vlan-vid" class="form-label mb-1" style="font-size:12px">VLAN ID (1&ndash;4094)</label>
+                                <input type="number" class="form-control" id="vlan-vid" min="1" max="4094" placeholder="20">
+                            </div>
+                            <div class="col-sm-3">
+                                <button type="button" class="btn btn-primary w-100" id="vlan-add-btn" onclick="addVlan()">Add VLAN</button>
+                            </div>
+                        </div>
+                        <div class="text-secondary mt-2" style="font-size:12px">
+                            The new VLAN starts as <b>Unused</b>, with no address. Give it a role above.
+                            A port that carries the switch&rsquo;s tagged VLANs should keep role <b>Unused</b> or <b>LAN</b> with address mode <b>None</b>.
                         </div>
                     </div>
                 </div>
@@ -967,7 +1021,7 @@
         // --------------------------------------------------------
         // Page init
         // --------------------------------------------------------
-        window.addEventListener('DOMContentLoaded', () => {
+        function legacyInit() {
             lockAll();
             lockIpCard();
             lockDhcpCard();
@@ -1026,8 +1080,23 @@
                     unlockDhcpCard();
                     toastr['warning']('Error: ' + (err.message || 'failed to load'), 'Error');
                 });
+        }
+
+        // The page differs per platform: the PGN6401V's Realtek switch cards, or the Orange Pi's Interfaces card.
+        window.addEventListener('DOMContentLoaded', () => {
+            showOverlay('Loading\u2026');
+            (window.lmePlatformReady || Promise.resolve('rtl9607c')).then(platform => {
+                if (platform === 'armbian') {
+                    document.body.classList.add('on-port');
+                    hideOverlay();
+                    portsInit();
+                } else {
+                    legacyInit();
+                }
+            });
         });
     </script>
+    <script src="/js/lan-ports.js?v=1.0.0"></script>
     <script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
     <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
     <script src="/js/toastr.min.js?v=1.0.0"></script>
