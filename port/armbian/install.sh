@@ -14,16 +14,19 @@
 # install.sh — installs (or updates) the hotspot on an Orange Pi / Armbian board.
 # Run as root from a checkout of the repository:
 #
-#   sudo port/armbian/install.sh --sdk-overlay pgn6401v-sdk-overlay.tar.gz
-#   sudo port/armbian/install.sh --busybox ./busybox-lme          # one already built from the SDK tree
+#   sudo port/armbian/install.sh                                  # first install: builds BusyBox 1.37.0 + the project's changes
+#   sudo port/armbian/install.sh --busybox ./busybox-lme          # or use one built earlier by build-busybox.sh
 #
 # Re-run it to update: it never touches /lmepisowifi/globals.env, hotspot_data/,
 # port/ifaces.conf or port/mib.env.
 #
 # Options:
-#   --sdk-overlay FILE     build the BusyBox from the SDK overlay (build-busybox.sh; needs gcc/make)
 #   --busybox FILE         use this BusyBox binary (built by build-busybox.sh)
-#   --gpiocoin FILE        use this prebuilt gpiocoin binary (else it is compiled here: needs gcc, installed by apt)
+#   --sdk-overlay FILE     build the BusyBox from the vendor SDK's own tree instead of stock BusyBox + port/armbian/busybox/
+#   --gpiocoin FILE        use this prebuilt gpiocoin binary (default: the bundle's prebuilt/gpiocoin on ARM, else it is
+#                          compiled here: needs gcc, installed by apt)
+#   --ota-repo OWNER/REPO  the GitHub repository this board polls for updates (default: the checkout's own `origin`
+#                          when it is not the PGN6401V repository; a release bundle already names its repository)
 #   --www2-port N          admin UI port (default 8080)
 #   --admin-password PW    set the admin password (default: random, printed once)
 #   --hotspot-ifaces "a b" first-install hotspot interfaces (default: wlan0)
@@ -37,13 +40,14 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 
-overlay=""; bbfile=""; gcfile=""; www2port=""; adminpw=""; hsifaces="wlan0"
+overlay=""; bbfile=""; gcfile=""; otarepo=""; www2port=""; adminpw=""; hsifaces="wlan0"
 do_apt=1; do_netplan=1; keep_ts=0; do_start=1; dest=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --sdk-overlay) overlay="$2"; shift 2 ;;
         --busybox) bbfile="$2"; shift 2 ;;
         --gpiocoin) gcfile="$2"; shift 2 ;;
+        --ota-repo) otarepo="$2"; shift 2 ;;
         --www2-port) www2port="$2"; shift 2 ;;
         --admin-password) adminpw="$2"; shift 2 ;;
         --hotspot-ifaces) hsifaces="$2"; shift 2 ;;
@@ -66,12 +70,16 @@ fi
 L="$dest/lmepisowifi"
 note() { echo "==> $*"; }
 
-# --- BusyBox: the SDK's own tree and applet set -----------------------------------------------------
+# --- BusyBox: stock 1.37.0 + the project's own C changes (port/armbian/busybox/, httpd.c) --------------
 if [ -z "$bbfile" ] && [ ! -x "$L/bin/busybox" ]; then
-    [ -n "$overlay" ] || { echo "No BusyBox yet: pass --sdk-overlay <pgn6401v-sdk-overlay.tar.gz> (or --busybox <file>)." >&2; exit 1; }
     bbfile=$(mktemp /tmp/lme-bb.XXXXXX)
-    note "Building BusyBox from the SDK overlay (a few minutes)"
-    "$here/build-busybox.sh" -s "$overlay" -o "$bbfile"
+    if [ -n "$overlay" ]; then
+        note "Building BusyBox from the SDK overlay (a few minutes)"
+        "$here/build-busybox.sh" -s "$overlay" -o "$bbfile"
+    else
+        note "Building BusyBox 1.37.0 with the project's changes (downloads the source; a few minutes)"
+        "$here/build-busybox.sh" -o "$bbfile"
+    fi
 elif [ -z "$bbfile" ] && [ -n "$overlay" ]; then
     bbfile=$(mktemp /tmp/lme-bb.XXXXXX)
     note "Rebuilding BusyBox from the SDK overlay"
@@ -98,13 +106,45 @@ fi
 # --- files --------------------------------------------------------------------------------------------
 note "Copying the hotspot to /lmepisowifi"
 mkdir -p "$L" "$L/bin" "$L/port"
-tar -C "$repo" -cf - \
-    --exclude=./.git --exclude=./.github --exclude=./dist --exclude=./src --exclude=./tailscale \
-    --exclude=./port --exclude=./sch --exclude=./iptables --exclude=./release.sh --exclude=./httpd.c \
-    --exclude=./manifest.txt . | tar -C "$L" -xf -
+
+# Files the admin may have replaced (portal images, sounds, uploads) exist in the repository too, so copying the tree
+# over an existing install would put the stock ones back. Keep the admin's, the way ota.sh's PRESERVE list does.
+keep="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/br0_static.env www2/uploads hotspot/audio"
+keepdir=$(mktemp -d /tmp/lme-keep.XXXXXX)
+for rel in $keep; do
+    [ -e "$L/$rel" ] && { mkdir -p "$keepdir/$(dirname "$rel")"; cp -a "$L/$rel" "$keepdir/$(dirname "$rel")/"; }
+done
+for f in "$L"/hotspot/img/promo[1-5].* "$L"/hotspot/img/portal_logo.* "$L/hotspot/img/favicon.ico"; do
+    [ -e "$f" ] && { mkdir -p "$keepdir/hotspot/img"; cp -a "$f" "$keepdir/hotspot/img/"; }
+done
+
+excl=""
+while read -r x; do
+    case "$x" in ''|'#'*) continue ;; esac
+    excl="$excl --exclude=./$x"
+done < "$here/payload.excludes"
+# shellcheck disable=SC2086
+tar -C "$repo" -cf - $excl --exclude=./VERSION . | tar -C "$L" -xf -
+
+# Put the admin's files back; a custom audio file replaces the stock file of the same slot whatever its extension.
+if [ -d "$keepdir/hotspot/audio" ]; then
+    for f in "$keepdir"/hotspot/audio/*; do
+        [ -e "$f" ] || continue
+        b=${f##*/}; rm -f "$L/hotspot/audio/${b%.*}".* 2>/dev/null
+    done
+fi
+[ -z "$(ls -A "$keepdir" 2>/dev/null)" ] || cp -a "$keepdir"/. "$L"/
+rm -rf "$keepdir"
+
+# The version this board reports (System > Software Update compares it with the repository's manifest.txt).
+if [ -f "$repo/VERSION" ]; then
+    cp "$repo/VERSION" "$L/VERSION"
+elif [ ! -f "$L/VERSION" ]; then
+    echo "0.0.0" > "$L/VERSION"
+fi
 
 # The platform layer. platform.env is what switches every hook on; replace it only if the port is being updated, but keep an edited WWW2_PORT.
-for f in lib.sh overrides.sh hotspot_cgi_hooks.sh prepare.sh stop.sh hotplug.sh udhcpc.script; do
+for f in lib.sh overrides.sh hotspot_cgi_hooks.sh prepare.sh stop.sh hotplug.sh udhcpc.script ota-port.sh; do
     install -m 755 "$here/$f" "$L/port/$f"
 done
 oldport=""
@@ -116,6 +156,17 @@ if [ -n "$www2port" ]; then
     sed -i "s/^WWW2_PORT=.*/WWW2_PORT=\"$www2port\"/" "$L/platform.env"
 fi
 for f in mib flash iwpriv; do install -m 755 "$here/bin/$f" "$L/bin/$f"; done
+
+# Update channel. A release bundle already names the repository it was built in; from a checkout of the port's own
+# repository the name is read from `origin`. The PGN6401V repository is never a valid channel for this board.
+if [ -z "$otarepo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1; then
+    otarepo=$(git -C "$repo" remote get-url origin 2>/dev/null | sed -n 's#^\(https://github.com/\|git@github.com:\)\([A-Za-z0-9._-]*/[A-Za-z0-9._-]*\)$#\2#p' | sed 's#\.git$##')
+    [ "$otarepo" != "lmepisowifi/tmwipgn6401v" ] || otarepo=""
+fi
+if [ -n "$otarepo" ]; then
+    note "Software updates will come from github.com/$otarepo"
+    sh "$here/ota-channel.sh" "$otarepo" "$L/defaults.ota.env"
+fi
 chmod 700 "$L/port"
 
 if [ -n "$bbfile" ]; then
@@ -125,6 +176,9 @@ fi
 
 # --- direct-GPIO coin slot daemon -----------------------------------------------------------------------
 # Small C program (port/armbian/gpiocoin). Installed always; it only runs once it is enabled on the GPIO Coin Slot page.
+if [ -z "$gcfile" ] && [ -x "$here/prebuilt/gpiocoin" ] && case "$(uname -m)" in armv7*|armv6*|armhf) true ;; *) false ;; esac; then
+    gcfile="$here/prebuilt/gpiocoin"
+fi
 if [ -z "$gcfile" ]; then
     if [ -z "$dest" ] && ! command -v cc >/dev/null 2>&1 && [ "$do_apt" = 1 ] && command -v apt-get >/dev/null 2>&1; then
         note "Installing a C compiler for the GPIO coin daemon"

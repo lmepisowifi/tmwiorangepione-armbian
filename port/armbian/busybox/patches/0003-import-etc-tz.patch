@@ -1,0 +1,56 @@
+Subject: [PATCH] libbb: take the time zone from /etc/TZ
+
+glibc never reads /etc/TZ (uClibc does), and the hotspot keeps the time zone
+there as a POSIX TZ string. Set $TZ from it in front of every applet unless
+the caller already set $TZ.
+
+For BusyBox 1.37.0 (apply with: patch -p1). Part of the lmepisowifi hotspot.
+SPDX-License-Identifier: GPL-2.0-or-later  (BusyBox's own licence)
+---
+--- a/libbb/appletlib.c
++++ b/libbb/appletlib.c
+@@ -240,6 +240,35 @@
+ }
+ 
+ 
++/* The msdk toolchain's libc is glibc, which (unlike uClibc) never reads
++ * /etc/TZ: it only looks at $TZ and the binary /etc/localtime. The firmware
++ * keeps the time zone as a POSIX TZ string in /etc/TZ (-> /var/TZ), so
++ * "ntpd: setting time to ...", date, ls -l, syslogd, crond... all showed UTC.
++ * Apply it here, in front of every applet, unless the caller set $TZ.
++ * A missing/empty/unreadable file is ignored (-> UTC, as before). */
++static void import_etc_tz(void)
++{
++	char buf[128];
++	char *s, *e;
++	ssize_t n;
++
++	if (getenv("TZ"))
++		return;
++	n = open_read_close("/etc/TZ", buf, sizeof(buf) - 1);
++	if (n <= 0)
++		return;
++	buf[n] = '\0';
++	e = strchr(buf, '\n');
++	if (e)
++		*e = '\0';
++	s = skip_whitespace(buf);
++	e = s + strlen(s);
++	while (e > s && (unsigned char)e[-1] <= ' ')
++		*--e = '\0';
++	if (*s)
++		setenv("TZ", s, 0);
++}
++
+ void lbb_prepare(const char *applet
+ 		IF_FEATURE_INDIVIDUAL(, char **argv))
+ 				MAIN_EXTERNALLY_VISIBLE;
+@@ -254,6 +283,8 @@
+ 	if (ENABLE_LOCALE_SUPPORT)
+ 		setlocale(LC_ALL, "");
+ 
++	import_etc_tz();
++
+ #if ENABLE_FEATURE_INDIVIDUAL
+ 	/* Redundant for busybox (run_applet_and_exit covers that case)
+ 	 * but needed for "individual applet" mode */

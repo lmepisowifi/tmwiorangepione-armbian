@@ -8,6 +8,7 @@ texts are in `LICENSES/`.
 | Component | Path | SPDX license | Copyright / upstream |
 |---|---|---|---|
 | BusyBox httpd | `httpd.c` | GPL-2.0-or-later | Glenn Engel, Vladimir Oleynik, BusyBox contributors |
+| BusyBox 1.37.0 changes (udhcpd lease control, dumpleases -j/-D/-R, /etc/TZ import) | `port/armbian/busybox/patches/*.patch` | GPL-2.0-or-later | BusyBox contributors (the patched code is BusyBox's); applied to stock BusyBox 1.37.0 by `port/armbian/build-busybox.sh` |
 | Tailscale daemon + CLI | `tailscale/tailscaled-small`, `tailscale/tailscale-small` | BSD-3-Clause | Tailscale Inc & contributors, https://github.com/tailscale/tailscale |
 | Fair Queue CoDel scheduler (kernel module) | `sch/sch_fq_codel.ko` | GPL-2.0-or-later | Eric Dumazet; CoDel code by Kathleen Nichols, Van Jacobson, Michael D. Taht (Linux kernel) |
 | CAKE scheduler (kernel module, backport to the vendor's 4.4.140 kernel) | `sch/sch_cake.ko` | BSD-3-Clause OR GPL-2.0-only (used under GPL-2.0) | Jonathan Morton and the CAKE contributors (Linux net/sched/sch_cake.c) |

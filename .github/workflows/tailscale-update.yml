@@ -59,6 +59,9 @@ env:
 
 jobs:
   update:
+    # Only the PGN6401V repository publishes these releases; a copy of it (the Armbian port's repository) has its own
+    # workflow, release-armbian.yml, and must not run this one.
+    if: github.repository == 'lmepisowifi/tmwipgn6401v'
     if: github.repository == 'lmepisowifi/tmwipgn6401v'
     runs-on: ubuntu-latest
     timeout-minutes: 45

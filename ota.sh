@@ -109,6 +109,10 @@ COMPONENTS="hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env startup
 # would silently drop the route and the device would lose internet access.
 PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi"
 
+# Armbian / Orange Pi port: platform.env (installed by port/armbian/install.sh, never present on the PGN6401V) names the
+# platform; it is also what routes `apply` and `rollback` to port/ota-port.sh below.
+[ -f "$ROOT/platform.env" ] && . "$ROOT/platform.env"
+
 # ---- config ----------------------------------------------------------------
 OTA_REPO=""
 OTA_BRANCH="main"
@@ -466,6 +470,13 @@ do_check() {
         printf '{"error":"manifest missing version/url","current":"%s"}\n' "$(json_esc "$_cur")"
         return 0
     fi
+    # A manifest names the platform its bundle is for (none = the PGN6401V). Never offer a bundle built for another.
+    _mp=$(mval platform)
+    if [ "$_mp" != "$LME_PLATFORM" ]; then
+        printf '{"error":"this update channel is not for this device (it publishes %s releases, this is %s): OTA_REPO is wrong","current":"%s"}\n' \
+            "$(json_esc "${_mp:-pgn6401v}")" "$(json_esc "${LME_PLATFORM:-pgn6401v}")" "$(json_esc "$_cur")"
+        return 0
+    fi
     if ver_gt "$_lat" "$_cur"; then _upd=true; else _upd=false; fi
     printf '{"current":"%s","latest":"%s","update_available":%s,"notes":"%s"}\n' \
         "$(json_esc "$_cur")" "$(json_esc "$_lat")" "$_upd" "$(json_esc "$_notes")"
@@ -487,17 +498,11 @@ _wait_for_unlock() {
 do_apply() {
     _want="$1"   # optional explicit version; default = manifest latest
 
-    # Armbian / Orange Pi port: the OTA payload is built for the PGN6401V (MIPS binaries, Realtek
-    # startup.sh) and would replace the platform hooks. The port is updated by re-running its
-    # install.sh from a checkout instead; checking for a new version still works.
-    if [ -f "$ROOT/platform.env" ]; then
-        . "$ROOT/platform.env" 2>/dev/null
-        if [ -n "$LME_PLATFORM" ]; then
-            : > "$LOG"
-            set_status "failed"
-            log "OTA apply is disabled on the $LME_PLATFORM platform - update it with port/armbian/install.sh"
-            return 1
-        fi
+    # Armbian / Orange Pi port: an update is the port's own installer run from the release bundle (port/ota-port.sh).
+    if [ -n "$LME_PLATFORM" ] && [ -f "$ROOT/port/ota-port.sh" ]; then
+        . "$ROOT/port/ota-port.sh"
+        port_do_apply "$_want"
+        return $?
     fi
 
     # single-instance lock
@@ -525,6 +530,9 @@ do_apply() {
     }
     if [ -z "$_lat" ] || [ -z "$_url" ] || [ -z "$_sum" ]; then
         set_status "failed"; log "ERROR: manifest incomplete (need version/url/sha256)"; return 1
+    fi
+    if [ -n "$(mval platform)" ]; then
+        set_status "failed"; log "ERROR: this release is for platform '$(mval platform)', not for this device - OTA_REPO is wrong"; return 1
     fi
     if ! _url_ok "$_url"; then
         set_status "failed"; log "ERROR: refusing url outside repo (Releases or jsDelivr): $_url"; return 1
@@ -1261,6 +1269,11 @@ _do_rollback_set() {
 
 # manual rollback entrypoint: restore whatever .ota_old backups still exist
 do_rollback() {
+    if [ -n "$LME_PLATFORM" ] && [ -f "$ROOT/port/ota-port.sh" ]; then
+        . "$ROOT/port/ota-port.sh"
+        port_do_rollback
+        return $?
+    fi
     : > "$LOG"; set_status "restarting"; log "manual rollback requested"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
     _any=""
@@ -1607,6 +1620,8 @@ sync_nodemcu() {
 
 # ---- dispatch ----
 case "$1" in
+    # `. ota.sh --lib` loads the functions and stops (tests; same convention as lmehspt.sh --lib).
+    --lib)    : ;;
     check)    do_check ;;
     apply)    do_apply "$2" ;;
     rollback) do_rollback ;;

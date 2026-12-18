@@ -14,7 +14,7 @@ a real board yet.** Read "Known limits" before you put customers on it.
 
 | | |
 |---|---|
-| **BusyBox from the SDK overlay** | `build-busybox.sh` builds the vendor's modified BusyBox 1.37.0 (patched `httpd`, `udhcpd` lease control, `dumpleases -j/-D/-R`, `/etc/TZ` import) for armhf. Only the `tc` applet is turned off: it does not compile against current kernel headers and iproute2's `tc` is used instead. |
+| **BusyBox with the project's changes** | `build-busybox.sh` builds stock BusyBox 1.37.0 for armhf with the project's C changes applied: the patched `httpd` (`httpd.c` at the repository root: `404to302`, `CacheControl`, web terminal), `udhcpd` lease control, `dumpleases -j/-D/-R`, and the `/etc/TZ` import (`port/armbian/busybox/patches/`). The vendor SDK is not needed. Only the `tc` applet is turned off: it does not compile against current kernel headers and iproute2's `tc` is used instead. |
 | **Interfaces card in `lan.html`** | Ethernet link mode (ethtool), admin up/down, role (WAN / LAN / hotspot / unused), address (DHCP or static), USB-Ethernet dongles, 802.1Q VLANs on any port. NetworkManager if it runs, else systemd-networkd, else plain `ip` + BusyBox `udhcpc`. A link change on the port you are logged in through reverts after 90 s unless you confirm it. You cannot park the port that carries your own session or the WAN. |
 | **GPIO coin slot** (`Hotspot > GPIO Coin Slot`) | A coin acceptor wired straight to the header, instead of or next to a NodeMCU. See below. |
 | **Shims** | `mib`, `flash` and `iwpriv` stand-ins in `/lmepisowifi/bin`, so scripts written for the Realtek SDK find what they expect. |
@@ -23,8 +23,8 @@ a real board yet.** Read "Known limits" before you put customers on it.
 
 On the board, as root, from a checkout of this repository:
 
-    sudo port/armbian/install.sh --sdk-overlay pgn6401v-sdk-overlay.tar.gz
-    # or, with a BusyBox you built earlier:
+    sudo port/armbian/install.sh
+    # or, with a BusyBox you built earlier (port/armbian/build-busybox.sh -o busybox-lme):
     sudo port/armbian/install.sh --busybox ./busybox-lme
 
 The installer installs the packages it needs (`apt`), copies the hotspot to `/lmepisowifi`, puts the hotspot on `wlan0` only,
@@ -33,7 +33,13 @@ sets a random admin password (printed once), changes netplan so only the onboard
 Re-running it updates; it never overwrites `globals.env`, `hotspot_data/`, `port/ifaces.conf`, `port/mib.env` or
 `port/gpiocoin.conf`.
 
-The vendor SDK overlay is an input to `build-busybox.sh`. Do not commit it, or anything extracted from it, to the public repository.
+The first install builds BusyBox on the board: it downloads `busybox-1.37.0.tar.bz2` (checksum pinned), applies the patches in
+`port/armbian/busybox/patches/`, copies in the repository's `httpd.c` and builds with `make defconfig` (a few minutes; needs
+network, gcc, make, patch, bzip2 and curl, which the script installs with apt). `-t FILE` or `-b DIR` use a stock tarball or tree you
+already have, `-c CONFIG` your own `.config`. These patches are the only BusyBox code that is not upstream, and they are the
+project's own: nothing from the vendor SDK is in this repository. The SDK path (`install.sh --sdk-overlay FILE`,
+`build-busybox.sh -s FILE`) still works for a build that must match the firmware's applet set exactly; do not commit the SDK, or
+anything extracted from it, to the public repository.
 
 ## GPIO coin slot
 
@@ -70,10 +76,54 @@ only a process on the board itself can have a loopback source address.
 - A VLAN is created on a parent port, becomes `<port>.<id>`, and starts parked. Give it a role like any other interface. Use VLANs with a managed switch instead of USB-Ethernet dongles; the single onboard 10/100 NIC is then shared by everything.
 - The layout is stored in `port/ifaces.conf` and re-applied at boot and when a USB NIC is plugged in (udev rule `90-lme-net.rules`).
 
+## Own repository and OTA updates
+
+The port updates from its own GitHub repository, so PGN6401V boards never see its releases and the other way round.
+`System > Software Update` (and `ota.sh`) work as on the PGN6401V; only the payload differs: a bundle of this source tree, which
+the board unpacks and installs with its own `install.sh` (update mode: no apt, no netplan, services restarted by the OTA).
+The old code is kept in `/lmepisowifi/.ota_backup` for **Rollback**, and a failed health check (the admin page does not answer
+after the restart) rolls back by itself.
+
+Set up, once:
+
+1. Create a public repository (any name) and push a copy of this repository plus the port commits into it. Use `--no-tags`
+   so the upstream tags do not come along: the port has its own version series.
+
+       git clone --no-tags https://github.com/lmepisowifi/tmwipgn6401v.git armbian && cd armbian
+       git am lmepisowifi-armbian-port.patch lmepisowifi-armbian-ota-channel.patch
+       git remote rename origin upstream
+       git remote add origin https://github.com/OWNER/REPO.git
+       git push -u origin HEAD:main
+
+2. In the new repository: **Settings > Actions > General > Workflow permissions > Read and write permissions**. The release
+   workflow commits `manifest.txt` and the `dist/` mirror back to `main`.
+3. Publish the first release: `./release.sh "Armbian port 1.0.0" 1.0.0`. The tag starts `.github/workflows/release-armbian.yml`,
+   which builds the NodeMCU firmware and the armhf `gpiocoin`, runs the quick tests, publishes the GitHub Release, and writes
+   `manifest.txt` (`platform=armbian`) and `dist/lmepisowifi-armbian-<version>.tar.gz` (the jsDelivr mirror).
+4. Install the first board from the release bundle (it builds its BusyBox, or pass one with `--busybox`):
+
+       tar xzf lmepisowifi-armbian-1.0.0.tar.gz && sudo port/armbian/install.sh
+
+   The bundle already carries your repository name in `defaults.ota.env`. Installing from a git checkout works too: the
+   repository is taken from its `origin` (or give `--ota-repo OWNER/REPO`).
+
+Every later release is `./release.sh "message"`; boards see it under **Check for updates**.
+
+Notes:
+
+- The upstream workflows are guarded (`github.repository == 'lmepisowifi/tmwipgn6401v'`), so only `release-armbian.yml` runs in your copy.
+- A board whose `OTA_REPO` points at the PGN6401V repository, or the other way round, is refused with "OTA_REPO is wrong".
+- **BusyBox is not part of an update.** It is built once, at the first install, from stock BusyBox plus `port/armbian/busybox/`, and stays as installed. To pick up a changed patch, rebuild it with `build-busybox.sh` and install with `--busybox`.
+- `OTA_AUTO` and automatic module updates are off by default on this port, and the Modules page and Tailscale are not available.
+- The prebuilt `gpiocoin` in the bundle is armhf only (the Orange Pi One); other boards compile it with `--gpiocoin`.
+- Merging upstream later: the port touches nine shared files (`lmehspt.sh`, `startup.sh`, `ota.sh`, `hotspot.cgi`, `lme.cgi`,
+  `nav.js`, `lan.html`, `coin_result.sh`, `release.yml`), so expect small conflicts unless the no-op hooks are also taken upstream.
+
 ## Known limits
 
 - **Untested on hardware**, including the real GPIO ioctl path and VLANs (the sandbox kernel has no 8021q).
-- **No OTA update and no Tailscale** on this port (both ship MIPS binaries). Update by re-running `install.sh`.
+- **No Tailscale** on this port (it ships MIPS binaries). OTA runs from the port's own repository (above); re-running `install.sh` also updates.
+- **The OTA is untested on hardware and in real GitHub Actions**: the tests drive `ci-release.sh` and the board side with stand-ins for `gh`, `wget` and `systemctl`, and the `systemd-run` hand-over is not exercised.
 - The H3 board has one 10/100 Ethernet port; it is also the ceiling for everything routed through it.
 - Wi-Fi radio settings (hostapd) are not managed by the UI. The timezone page is hidden; the vendor BusyBox reads `/etc/TZ`.
 - The admin UI listens on every interface, not only the LAN: firewall it if the uplink is public.
@@ -83,5 +133,5 @@ only a process on the board itself can have a loopback source address.
 
 `port/armbian/tests/run.sh` runs everything that does not need a board: shell syntax, the GPIO daemon's end-to-end test
 (`gpiocoin_test.py`), the admin backend's test (`gpiocoin_sh_test.sh`), the interface backend in a network namespace
-(`ports_test.sh`), and the real portal CGIs against the daemon (`coin_e2e.sh`). Needs root, `unshare`, `gcc`, `python3`
+(`ports_test.sh`), the real portal CGIs against the daemon (`coin_e2e.sh`), and the whole update channel (`ota_test.sh`: release, bundle, install, update, rollback, refusals). `run.sh --quick` skips the three slow ones. Needs root, `unshare`, `gcc`, `python3`
 and a BusyBox in `TEST_BUSYBOX` (default `/usr/bin/busybox`).

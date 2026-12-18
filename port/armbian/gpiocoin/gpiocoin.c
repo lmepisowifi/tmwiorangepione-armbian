@@ -414,9 +414,11 @@ static void tick(void) {
     /* phase 1: Done/Cancel or the window ran out */
     if (S.active && !S.finalizing && (S.cancel_req || now - S.start_ms >= S.timeout_ms)) { S.finalizing = 1; set_acceptor(0); }
     /* phase 2: 500 ms of silence = the coin has passed */
-    if (S.active && S.finalizing && now - S.last_pulse_ms > 500) { S.cancel_req = 0; S.finalizing = 0; end_session(); }
+    if (S.active && S.finalizing && now - S.last_pulse_ms > 500) { S.cancel_req = 0; S.finalizing = 0; end_session(); now = now_ms(); }
+    /* `now` is re-read after end_session(): it stamps the queued result and the try with a later clock, and an unsigned
+     * `now - stamp` on the older value wrapped around, so a result queued in the same millisecond tick was dropped as "expired". */
     if (rq_n > 0) {
-        if (now - RQ[0].queued_ms > RESULT_MAX_AGE_MS) { logf_("result expired"); rq_pop(); }
+        if (now > RQ[0].queued_ms && now - RQ[0].queued_ms > RESULT_MAX_AGE_MS) { logf_("result expired"); rq_pop(); }
         else if (now - last_try_ms > (RQ[0].tries < FAST_TRIES ? 5000ull : 20000ull)) post_result();
     }
 }

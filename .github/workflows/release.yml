@@ -23,6 +23,9 @@ permissions:
   contents: write   # needed to commit manifest.txt and create the release
 jobs:
   release:
+    # Only the PGN6401V repository publishes these releases; a copy of it (the Armbian port's repository) has its own
+    # workflow, release-armbian.yml, and must not run this one.
+    if: github.repository == 'lmepisowifi/tmwipgn6401v'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

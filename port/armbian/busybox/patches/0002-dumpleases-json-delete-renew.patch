@@ -1,0 +1,227 @@
+Subject: [PATCH] dumpleases: -j (JSON), -D ADDR (delete a lease), -R ADDR (renew a lease)
+
+-D and -R talk to the running udhcpd through its lease control socket
+(0001). -j prints the leases as a JSON array for the hotspot's lease page.
+
+For BusyBox 1.37.0 (apply with: patch -p1). Part of the lmepisowifi hotspot.
+SPDX-License-Identifier: GPL-2.0-or-later  (BusyBox's own licence)
+---
+--- a/networking/udhcp/Config.src
++++ b/networking/udhcp/Config.src
+@@ -66,6 +66,8 @@
+ 	dumpleases displays the leases written out by the udhcpd.
+ 	Lease times are stored in the file by time remaining in lease, or
+ 	by the absolute time that it expires in seconds from epoch.
++	It can also print the leases as JSON (-j), and delete (-D) or
++	renew (-R) a lease through the running udhcpd.
+ 
+ config DHCPRELAY
+ 	bool "dhcprelay (5.5 kb)"
+--- a/networking/udhcp/dumpleases.c
++++ b/networking/udhcp/dumpleases.c
+@@ -7,18 +7,87 @@
+ //kbuild:lib-$(CONFIG_DUMPLEASES) += dumpleases.o
+ 
+ //usage:#define dumpleases_trivial_usage
+-//usage:       "[-r|-a] [-d] [-f LEASEFILE]"
++//usage:       "[-r|-a] [-d] [-j] [-f LEASEFILE] [-D|-R MAC|IP]"
+ //usage:#define dumpleases_full_usage "\n\n"
+-//usage:       "Display DHCP leases granted by udhcpd\n"
++//usage:       "Display, delete or renew DHCP leases granted by udhcpd\n"
+ //usage:     "\n	-f FILE	Lease file"
+ //usage:     "\n	-r	Show remaining time"
+ //usage:     "\n	-a	Show expiration time"
+ //usage:     "\n	-d	Show time in seconds"
++//usage:     "\n	-j	Output JSON"
++//usage:     "\n	-D ADDR	Delete the lease of MAC or IP ADDR"
++//usage:     "\n	-R ADDR	Renew the lease of MAC or IP ADDR"
++//usage:     "\n		(a full lease time from now)"
++//usage:     "\n-D/-R ask the running udhcpd (LEASEFILE.ctl), root only"
+ 
++#include <sys/un.h>
+ #include "common.h"
+ #include "dhcpd.h"
+ #include "unicode.h"
+ 
++/* Ask the running udhcpd to delete/renew a lease (see ctl_serve() in dhcpd.c).
++ * Returns the exit code. */
++static int ctl_request(const char *leasefile, const char *cmd, const char *addr)
++{
++	struct sockaddr_un sa;
++	struct timeval tv;
++	char buf[160];
++	char *path;
++	int fd, n, r;
++
++	/* Only a MAC or an IPv4 address can be valid; this also keeps
++	 * anything funny out of the one-line request protocol. */
++	if (!*addr
++	 || strlen(addr) > 17
++	 || strspn(addr, "0123456789abcdefABCDEF:.") != strlen(addr)
++	) {
++		bb_error_msg_and_die("bad address '%s' (want MAC or IP)", addr);
++	}
++
++	path = xasprintf("%s.ctl", leasefile);
++	if (strlen(path) >= sizeof(sa.sun_path))
++		bb_error_msg_and_die("path too long: %s", path);
++	memset(&sa, 0, sizeof(sa));
++	sa.sun_family = AF_UNIX;
++	strcpy(sa.sun_path, path);
++
++	fd = xsocket(AF_UNIX, SOCK_STREAM, 0);
++	if (connect(fd, (struct sockaddr*)&sa, sizeof(sa)) != 0)
++		bb_perror_msg_and_die("can't connect to udhcpd (%s)", path);
++	tv.tv_sec = 10;
++	tv.tv_usec = 0;
++	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++
++	n = snprintf(buf, sizeof(buf), "%s %s\n", cmd, addr);
++	if (send(fd, buf, n, MSG_NOSIGNAL) != n)
++		bb_simple_perror_msg_and_die("can't send request to udhcpd");
++
++	n = 0;
++	while (n < (int)sizeof(buf) - 1) {
++		r = safe_read(fd, buf + n, sizeof(buf) - 1 - n);
++		if (r <= 0)
++			break;
++		n += r;
++		if (memchr(buf, '\n', n))
++			break;
++	}
++	buf[n] = '\0';
++	*strchrnul(buf, '\n') = '\0';
++	close(fd);
++	free(path);
++
++	if (strncmp(buf, "OK ", 3) == 0) {
++		puts(buf + 3);
++		return 0;
++	}
++	if (strncmp(buf, "ERR ", 4) == 0)
++		bb_error_msg("%s", buf + 4);
++	else
++		bb_simple_error_msg("no valid reply from udhcpd");
++	return 1;
++}
++
+ int dumpleases_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+ int dumpleases_main(int argc UNUSED_PARAM, char **argv)
+ {
+@@ -27,6 +96,8 @@
+ 	unsigned opt;
+ 	int64_t written_at, curr;
+ 	const char *file = LEASES_FILE;
++	const char *str_D, *str_R;
++	unsigned njson;
+ 	struct dyn_lease lease;
+ 
+ 	enum {
+@@ -34,6 +105,9 @@
+ 		OPT_r = 0x2, // -r
+ 		OPT_f = 0x4, // -f
+ 		OPT_d = 0x8, // -d
++		OPT_j = 0x10, // -j
++		OPT_D = 0x20, // -D
++		OPT_R = 0x40, // -R
+ 	};
+ #if ENABLE_LONG_OPTS
+ 	static const char dumpleases_longopts[] ALIGN1 =
+@@ -41,26 +115,38 @@
+ 		"remaining\0" No_argument       "r"
+ 		"file\0"      Required_argument "f"
+ 		"decimal\0"   No_argument       "d"
++		"json\0"      No_argument       "j"
++		"delete\0"    Required_argument "D"
++		"renew\0"     Required_argument "R"
+ 		;
+ 
+ #endif
+ 	init_unicode();
+ 
+ 	opt = getopt32long(argv, "^"
+-			"arf:d"
+-			"\0" "=0:a--r:r--a",
++			"arf:djD:R:"
++			"\0" "=0:a--rjDR:r--ajDR:d--jDR:j--ardDR:D--ardjR:R--ardjD",
+ 			dumpleases_longopts,
+-			&file
++			&file, &str_D, &str_R
+ 	);
+ 
++	if (opt & OPT_D)
++		return ctl_request(file, "delete", str_D);
++	if (opt & OPT_R)
++		return ctl_request(file, "renew", str_R);
++
+ 	fd = xopen(file, O_RDONLY);
+ 
+ 	/*     "123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 */
+ 	/*     "00:00:00:00:00:00 255.255.255.255 ABCDEFGHIJKLMNOPQRS Wed Jun 30 21:49:08 1993" */
+-	printf("Mac %-14s"       "IP %-13s"      "Host %-15s"        "Expires %s\n",
+-		"Address", "Address", "Name",
+-		(opt & OPT_a) ? "at" : "in"
+-	);
++	if (opt & OPT_j) {
++		puts("[");
++	} else {
++		printf("Mac %-14s"       "IP %-13s"      "Host %-15s"        "Expires %s\n",
++			"Address", "Address", "Name",
++			(opt & OPT_a) ? "at" : "in"
++		);
++	}
+ 
+ 	xread(fd, &written_at, sizeof(written_at));
+ 	written_at = SWAP_BE64(written_at);
+@@ -68,11 +154,40 @@
+ 	if (curr < written_at)
+ 		written_at = curr; /* lease file from future! :) */
+ 
++	njson = 0;
+ 	while (full_read(fd, &lease, sizeof(lease)) == sizeof(lease)) {
+ 		struct in_addr addr;
+ 		int64_t expires_abs;
++		const char *fmt;
++
++		if (opt & OPT_j) {
++			/* One object per lease. "expires" is the absolute unix time,
++			 * "remaining" the seconds left (0 when expired). The host name
++			 * is udhcpd-sanitized ([0-9A-Za-z._-]); do it again here so a
++			 * foreign or damaged lease file can't break the JSON. */
++			char *p;
++
++			addr.s_addr = lease.lease_nip;
++			lease.hostname[sizeof(lease.hostname) - 1] = '\0';
++			for (p = lease.hostname; *p; p++)
++				if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_' && *p != '.')
++					*p = '.';
++			expires_abs = ntohl(lease.expires) + written_at;
++			printf("%s{\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\","
++				"\"ip\":\"%s\",\"hostname\":\"%s\","
++				"\"expires\":%llu,\"remaining\":%llu,\"expired\":%s}",
++				njson++ ? ",\n" : "",
++				lease.lease_mac[0], lease.lease_mac[1], lease.lease_mac[2],
++				lease.lease_mac[3], lease.lease_mac[4], lease.lease_mac[5],
++				inet_ntoa(addr), lease.hostname,
++				(unsigned long long) expires_abs,
++				(unsigned long long) (expires_abs > curr ? expires_abs - curr : 0),
++				expires_abs > curr ? "false" : "true"
++			);
++			continue;
++		}
+ 
+-		const char *fmt = ":%02x" + 1;
++		fmt = ":%02x" + 1;
+ 		for (i = 0; i < 6; i++) {
+ 			printf(fmt, lease.lease_mac[i]);
+ 			fmt = ":%02x";
+@@ -115,6 +230,8 @@
+ 			fputs_stdout(ctime(&t));
+ 		}
+ 	}
++	if (opt & OPT_j)
++		puts(njson ? "\n]" : "]");
+ 	/* close(fd); */
+ 
+ 	return 0;

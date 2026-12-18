@@ -1,0 +1,295 @@
+Subject: [PATCH] udhcpd: lease control socket
+
+udhcpd listens on a UNIX socket named after the lease file with ".ctl"
+appended (mode 0600) and deletes or renews one lease on request, without a
+restart. Driven by dumpleases -D / -R (next patch). Also rewrites the lease
+file right after a DECLINE or RELEASE, so dumpleases stays current.
+Adds CONFIG_FEATURE_UDHCPD_CTL (default y).
+
+For BusyBox 1.37.0 (apply with: patch -p1). Part of the lmepisowifi hotspot.
+SPDX-License-Identifier: GPL-2.0-or-later  (BusyBox's own licence)
+---
+--- a/networking/udhcp/Config.src
++++ b/networking/udhcp/Config.src
+@@ -41,6 +41,16 @@
+ 	to send SIGUSR1 for the initial writing or updating. Any timed
+ 	rewriting remains undisturbed.
+ 
++config FEATURE_UDHCPD_CTL
++	bool "Lease control socket (dumpleases -D/-R)"
++	default y
++	depends on UDHCPD
++	help
++	If selected, udhcpd listens on a UNIX socket named after the lease
++	file with ".ctl" appended (root only). "dumpleases -D MAC|IP" then
++	deletes a lease and "dumpleases -R MAC|IP" renews it, without having
++	to restart the server. Needs DUMPLEASES enabled to be of any use.
++
+ config DHCPD_LEASES_FILE
+ 	string "Absolute path to lease file"
+ 	default "/var/lib/misc/udhcpd.leases"
+--- a/networking/udhcp/dhcpd.c
++++ b/networking/udhcp/dhcpd.c
+@@ -39,8 +39,12 @@
+ //usage:	)
+ //usage:     "\nSignals:"
+ //usage:     "\n	USR1	Update lease file"
++//usage:	IF_FEATURE_UDHCPD_CTL(
++//usage:     "\nLeases can be deleted/renewed with 'dumpleases -D/-R ADDR'"
++//usage:	)
+ 
+ #include <netinet/ether.h>
++#include <sys/un.h>
+ #include <syslog.h>
+ #include "common.h"
+ #include "dhcpc.h"
+@@ -878,10 +882,170 @@
+ 	// or maybe? send_packet_verbose(&packet, "sending ACK to %s");
+ }
+ 
++#if ENABLE_FEATURE_UDHCPD_CTL
++/* Lease control socket.
++ *
++ * udhcpd listens on a UNIX stream socket named "<lease_file>.ctl"
++ * (mode 0600, so root only). "dumpleases -D ADDR" and "dumpleases -R ADDR"
++ * connect to it and send one request line:
++ *   delete ADDR\n   forget the lease (address becomes free again)
++ *   renew ADDR\n    restart the lease: it now expires one full lease time
++ *                   (the "lease" option, max_lease_sec) from now
++ * ADDR is a MAC ("00:11:22:33:44:55") or an IPv4 address. The reply is one
++ * line, "OK text\n" or "ERR text\n". Static leases come from the config
++ * file, are not in the lease table, and are refused. The lease file is
++ * rewritten after every change, so dumpleases shows the result at once.
++ *
++ * Note that the DHCP protocol has no way for a server to make a client give
++ * up (or refresh) an address it already holds: a deleted lease only takes
++ * effect when the client next tries to renew it (it gets no answer) or
++ * when its own lease runs out.
++ */
++static int ctl_listen(const char *path)
++{
++	struct sockaddr_un sa;
++	mode_t old_umask;
++	int fd, r;
++
++	if (strlen(path) >= sizeof(sa.sun_path)) {
++		bb_error_msg("control socket path too long, control disabled");
++		return -1;
++	}
++	fd = socket(AF_UNIX, SOCK_STREAM, 0);
++	if (fd < 0) {
++		bb_simple_perror_msg("control socket");
++		return -1;
++	}
++	memset(&sa, 0, sizeof(sa));
++	sa.sun_family = AF_UNIX;
++	strcpy(sa.sun_path, path);
++	unlink(path); /* stale socket from a previous run */
++	old_umask = umask(0077);
++	r = bind(fd, (struct sockaddr*)&sa, sizeof(sa));
++	umask(old_umask);
++	if (r != 0 || listen(fd, 4) != 0) {
++		bb_perror_msg("can't create control socket %s, control disabled", path);
++		close(fd);
++		return -1;
++	}
++	close_on_exec_on(fd);
++	ndelay_on(fd);
++	return fd;
++}
++
++static void ctl_serve(int listen_fd)
++{
++	char buf[64];
++	char reply[128];
++	char macstr[18];
++	struct timeval tv;
++	struct ether_addr mac;
++	struct in_addr ia;
++	struct dyn_lease *lease;
++	char *arg;
++	uint32_t nip;
++	int fd, n, renew;
++
++	fd = accept(listen_fd, NULL, NULL);
++	if (fd < 0)
++		return;
++	close_on_exec_on(fd);
++	ndelay_off(fd);
++	/* A stuck client must never stall the DHCP server */
++	tv.tv_sec = 1;
++	tv.tv_usec = 0;
++	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++
++	n = 0;
++	while (n < (int)sizeof(buf) - 1) {
++		int r = safe_read(fd, buf + n, sizeof(buf) - 1 - n);
++		if (r <= 0)
++			break;
++		n += r;
++		if (memchr(buf, '\n', n))
++			break;
++	}
++	buf[n] = '\0';
++	*strchrnul(buf, '\n') = '\0';
++
++	arg = strchr(buf, ' ');
++	if (!arg) {
++		strcpy(reply, "ERR bad request\n");
++		goto send;
++	}
++	*arg++ = '\0';
++	renew = (strcmp(buf, "renew") == 0);
++	if (!renew && strcmp(buf, "delete") != 0) {
++		strcpy(reply, "ERR unknown command\n");
++		goto send;
++	}
++
++	lease = NULL;
++	if (strchr(arg, ':')) {
++		if (!ether_aton_r(arg, &mac)
++		 || (mac.ether_addr_octet[0] | mac.ether_addr_octet[1] | mac.ether_addr_octet[2]
++		   | mac.ether_addr_octet[3] | mac.ether_addr_octet[4] | mac.ether_addr_octet[5]) == 0
++		) {
++			strcpy(reply, "ERR bad MAC address\n");
++			goto send;
++		}
++		if (get_static_nip_by_mac(&mac)) {
++			strcpy(reply, "ERR static lease (set in the config file)\n");
++			goto send;
++		}
++		lease = find_lease_by_mac(mac.ether_addr_octet);
++	} else {
++		if (!udhcp_str2nip(arg, &nip) || nip == 0) {
++			strcpy(reply, "ERR bad IP address\n");
++			goto send;
++		}
++		if (is_nip_reserved_as_static(nip)) {
++			strcpy(reply, "ERR static lease (set in the config file)\n");
++			goto send;
++		}
++		lease = find_lease_by_nip(nip);
++	}
++	if (!lease) {
++		strcpy(reply, "ERR no such lease\n");
++		goto send;
++	}
++
++	sprintf(macstr, "%02x:%02x:%02x:%02x:%02x:%02x",
++		lease->lease_mac[0], lease->lease_mac[1], lease->lease_mac[2],
++		lease->lease_mac[3], lease->lease_mac[4], lease->lease_mac[5]);
++	ia.s_addr = lease->lease_nip;
++	if (renew) {
++		/* an all-zero MAC marks an address held back after a
++		 * DECLINE or an ARP conflict: nobody to renew it for */
++		if (!(lease->lease_mac[0] | lease->lease_mac[1] | lease->lease_mac[2]
++		    | lease->lease_mac[3] | lease->lease_mac[4] | lease->lease_mac[5])
++		) {
++			strcpy(reply, "ERR address is only held back (declined or in conflict)\n");
++			goto send;
++		}
++		lease->expires = time(NULL) + server_data.max_lease_sec;
++		snprintf(reply, sizeof(reply), "OK renewed %s %s %u\n",
++			macstr, inet_ntoa(ia), (unsigned)server_data.max_lease_sec);
++	} else {
++		snprintf(reply, sizeof(reply), "OK deleted %s %s\n", macstr, inet_ntoa(ia));
++		memset(lease, 0, sizeof(*lease));
++	}
++	bb_info_msg("control: %.*s", (int)strlen(reply) - 1, reply); /* sans '\n' */
++	write_leases();
++ send:
++	/* MSG_NOSIGNAL: a client which already went away must not kill us */
++	send(fd, reply, strlen(reply), MSG_NOSIGNAL);
++	close(fd);
++}
++#endif /* FEATURE_UDHCPD_CTL */
++
+ int udhcpd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
+ {
+ 	int server_socket = -1, retval;
++	IF_FEATURE_UDHCPD_CTL(int ctl_socket = -1;)
++	IF_FEATURE_UDHCPD_CTL(char *ctl_path = NULL;)
+ 	unsigned timeout_end;
+ 	unsigned num_ips;
+ 	unsigned opt;
+@@ -982,10 +1146,15 @@
+ 		goto ret;
+ 	}
+ 
++#if ENABLE_FEATURE_UDHCPD_CTL
++	ctl_path = xasprintf("%s.ctl", server_data.lease_file);
++	ctl_socket = ctl_listen(ctl_path);
++#endif
++
+  continue_with_autotime:
+ 	timeout_end = monotonic_sec() + server_data.auto_time;
+ 	while (1) { /* loop until universe collapses */
+-		struct pollfd pfds[2];
++		struct pollfd pfds[2 + ENABLE_FEATURE_UDHCPD_CTL];
+ 		struct dhcp_packet packet;
+ 		int bytes;
+ 		int tv;
+@@ -1002,6 +1171,11 @@
+ 		}
+ 
+ 		udhcp_sp_fd_set(pfds, server_socket);
++#if ENABLE_FEATURE_UDHCPD_CTL
++		pfds[2].fd = ctl_socket; /* -1 if disabled: poll() skips it */
++		pfds[2].events = POLLIN;
++		pfds[2].revents = 0;
++#endif
+ 
+  new_tv:
+ 		tv = -1;
+@@ -1016,7 +1190,7 @@
+ 		}
+ 
+ 		/* Block here waiting for either signal or packet */
+-		retval = poll(pfds, 2, tv);
++		retval = poll(pfds, 2 + ENABLE_FEATURE_UDHCPD_CTL, tv);
+ 		if (retval <= 0) {
+ 			if (retval == 0)
+ 				goto write_leases;
+@@ -1038,6 +1212,11 @@
+ 			goto ret0;
+ 		}
+ 
++#if ENABLE_FEATURE_UDHCPD_CTL
++		if (pfds[2].revents)
++			ctl_serve(ctl_socket);
++#endif
++
+ 		/* Is it a packet? */
+ 		if (!pfds[1].revents)
+ 			continue; /* no */
+@@ -1263,6 +1442,8 @@
+ 			) {
+ 				memset(lease->lease_mac, 0, sizeof(lease->lease_mac));
+ 				lease->expires = time(NULL) + server_data.decline_time;
++				if (ENABLE_FEATURE_UDHCPD_WRITE_LEASES_EARLY)
++					write_leases(); /* keep "dumpleases" current */
+ 			}
+ 			break;
+ 
+@@ -1281,6 +1462,8 @@
+ 			 && packet.ciaddr == lease->lease_nip
+ 			) {
+ 				lease->expires = time(NULL);
++				if (ENABLE_FEATURE_UDHCPD_WRITE_LEASES_EARLY)
++					write_leases(); /* keep "dumpleases" current */
+ 			}
+ 			break;
+ 
+@@ -1293,6 +1476,10 @@
+  ret0:
+ 	retval = 0;
+  ret:
++#if ENABLE_FEATURE_UDHCPD_CTL
++	if (ctl_socket >= 0)
++		unlink(ctl_path);
++#endif
+ 	/*if (server_data.pidfile) - server_data.pidfile is never NULL */
+ 		remove_pidfile(server_data.pidfile);
+ 	return retval;
